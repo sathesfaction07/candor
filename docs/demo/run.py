@@ -8,6 +8,7 @@ From the repository: python docs/demo/run.py > docs/demo/run.json
 import json
 from pathlib import Path
 
+from sme_bridge.config import settings
 from sme_bridge.core.engine import Engine
 from sme_bridge.core.ensemble import EnsembleClient
 from sme_bridge.core.gate import ThresholdGate
@@ -59,7 +60,10 @@ if __name__ == "__main__":
     documents.index(chunks)
     gaps = InMemoryLedger()
     candor = Engine(
-        documents, gaps, EnsembleClient(["0", "1"], stand_in), ThresholdGate(threshold=0.55)
+        documents,
+        gaps,
+        EnsembleClient(["0", "1"], stand_in),
+        ThresholdGate(threshold=settings.evidence_gate),
     )
     out = {"known": show(candor.answer(KNOWN)), "unknown": show(candor.answer(UNKNOWN))}
     gap = gaps.list_open()[0]

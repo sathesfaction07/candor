@@ -8,7 +8,7 @@ An AI subject-matter-expert assistant over SOP documents with calibrated confide
 
 Candor answers questions from procedural and policy documents. The defining feature is that **it knows what it does not know**: when the evidence is too weak to support an answer, the system refuses to respond and instead emits a precise question to ask a human expert. That question, along with the confidence breakdown and retrieved context, is recorded as a knowledge gap. When the expert provides an answer, it is folded back into the system so the same question succeeds the next time.
 
-This is not a safety disclaimer layered over an answering system. Abstention is the architecture. Every answer carries a `ConfidenceBreakdown` with three measured evidence scores (retrieval support, citation coverage, ensemble agreement), a composite, and an auditability dict. A gate compares the composite against a threshold and decides whether to answer or abstain. The threshold and the composite are both inspectable and tunable.
+This is not a safety disclaimer layered over an answering system. Abstention is the architecture. Every answer carries a `ConfidenceBreakdown` with up to four measured evidence scores (retrieval support, question coverage, citation coverage, ensemble agreement), a composite, and an auditability dict. A gate compares the composite against a threshold and decides whether to answer or abstain. The threshold and the composite are both inspectable and tunable.
 
 ## See it work
 
@@ -41,7 +41,7 @@ A question the documents answer, one they don't, and the same one after an exper
 
 It would rather ask than guess. The documents, the scoring and the refusal are real. The AIs’ replies and the expert’s were written for this demo.
 
-The documents, search, scores and refusal are the real program: [run it yourself](docs/demo/run.py). The AIs are paid services, so their replies were written for the demo, and so was the expert's. Comparing two AIs is what catches the guess: without them, Candor has less to go on and may answer when it shouldn't.
+The documents, search, scores and refusal are the real program: [run it yourself](docs/demo/run.py). The AIs are paid services, so their replies were written for the demo, and so was the expert's. It also works with no AI at all, quoting the documents directly: on 16 questions kept back from tuning, it refused all 8 that the documents don't answer, and answered 7 of the 8 they do.
 
 </details>
 
@@ -50,8 +50,8 @@ The documents, search, scores and refusal are the real program: [run it yourself
 Four engineering positions, each enforced by a test rather than asserted in prose:
 
 **Confidence is measured, never asserted.** Every number in the response traces to evidence:
-the best retrieved chunk's similarity, how much of the answer is supported by that text, and how
-far several models agreed. Weights are named constants, renormalised over whichever signals were
+the best retrieved chunk's similarity, how much of the question that text covers, how much of the
+answer it supports, and how far several models agreed. Weights are named constants, renormalised over whichever signals were
 actually available, and the whole breakdown is returned to the caller so a reviewer can see
 *which* signal was weak rather than being handed a single opaque score.
 
@@ -83,43 +83,57 @@ Optional vector search (ChromaDB):
 pip install -e ".[vector]"
 ```
 
-Ingest documents:
+Ingest the sample documents, or a file or folder of your own (PDF, text or markdown):
 ```bash
-python -m sme_bridge.cli ingest data/sample.pdf
+python -m sme_bridge.cli ingest data
 ```
 
-Ask a question:
+Ask a question the documents answer:
 ```bash
-python -m sme_bridge.cli query "What is the escalation procedure?"
+python -m sme_bridge.cli ask "How must battery compartments be secured?"
 ```
 
-If the system abstains, it prints a precise question for a human expert and records a gap. Provide the expert's answer:
-```bash
-python -m sme_bridge.cli sme-answer <gap-id> "The escalation procedure is..."
+What you ingest is saved in `knowledge_index.json`, so the next command can search it.
+
+## The loop, from the command line
+
+The sample documents say nothing about where drones are tested. This is real output, shortened:
+
+```
+$ python -m sme_bridge.cli ask "Which lab do we send toy drones to?"
+Composite:           0.18
+Gate reason:         Confidence below threshold (0.18 < 0.60)
+=== ABSTAINED ===
+Not answered: the evidence was too weak to rely on
+Gap ID: 884256c9-4bca-46a9-8ede-bf791360f613
+
+$ python -m sme_bridge.cli answer 884256c9-4bca-46a9-8ede-bf791360f613 \
+    "Toy drones go to the Pune lab. Book a slot two weeks ahead."
+✓ Gap 884256c9-4bca-46a9-8ede-bf791360f613 answered and indexed
+
+$ python -m sme_bridge.cli ask "Which lab do we send toy drones to?"
+Composite:           0.92
+=== Answer ===
+Toy drones go to the Pune lab. Book a slot two weeks ahead.
+Was this right? candor feedback d6694f42 right|wrong
 ```
 
-The answer is re-indexed, and the same query now succeeds.
+`feedback` records whether an answer was right. Once there are right and wrong examples, `train`
+turns them into a gate that works in real probabilities, and it is used from then on.
 
-## Demo: Abstain → Expert Answer → Answered
+## Does it know when to stay quiet?
 
-Assume `data/onboarding.pdf` describes a two-week onboarding schedule but says nothing about remote-work exceptions.
+`evals/questions.json` holds 32 questions about the sample documents, half with an answer and
+half without. Sixteen were used to choose the weights. The other sixteen were kept back.
 
-```bash
-$ python -m sme_bridge.cli query "What are the remote work exceptions during onboarding?"
-Confidence too low (composite: 0.42). Abstaining.
-Question for SME: "Are there any remote work exceptions to the onboarding schedule described in the documents?"
-Gap ID: gap_20240918_143022_a3f7
+| | Answered correctly | Refused correctly |
+|---|---|---|
+| Used to choose the weights | 7 of 8 | 8 of 8 |
+| Kept back | 7 of 8 | 8 of 8 |
 
-$ python -m sme_bridge.cli sme-answer gap_20240918_143022_a3f7 \
-  "Remote work is permitted after the first week orientation, provided the manager approves."
-SME answer recorded and indexed.
-
-$ python -m sme_bridge.cli query "What are the remote work exceptions during onboarding?"
-Answer: Remote work is permitted after the first week orientation, provided the manager approves.
-Confidence: 0.88 (retrieval: 0.81, citations: 0.92, ensemble: 0.91)
-```
-
-The system refused the first time, asked a precise question, learned from the expert, and answered correctly the second time.
+This is without any AI model, on two short documents, so it is a check on the method and not a
+promise about yours. The two misses were one answer quoting the wrong passage and one question it
+could have answered but sent to an expert. `pytest tests/unit/test_evals.py` repeats it.
 
 ## Architecture
 
@@ -130,7 +144,15 @@ Three retrieval backends behind one interface:
 
 Document ingestion handles PDF (PyMuPDF, page preservation), text, and markdown. Chunking is sentence-aware with overlap.
 
-Confidence is a renormalised weighted mean of three evidence signals: retrieval support (TF-IDF cosine of query and best chunk), citation coverage (which answer sentences are grounded in retrieved text), and ensemble agreement (TF-IDF cosine between multiple model answers). The composite is **not a probability** until calibrated. Two gates exist: `ThresholdGate` (raw composite, uncalibrated) and `CalibratedGate` (fitted logistic regression over evidence features).
+Confidence is a renormalised weighted mean of the evidence that could be measured:
+- **retrieval support**: how similar the question is to the best passage
+- **question coverage**: how much of what was asked about appears in that passage, rare words counting most
+- **citation coverage**: how many of the answer's sentences the passages support, numbers included. Measured only when a model writes the answer
+- **ensemble agreement**: how similar two models' answers are. Measured only when two models answer
+
+The composite is **not a probability** until calibrated. Two gates exist: `ThresholdGate` (raw composite, uncalibrated) and `CalibratedGate` (fitted logistic regression over the same evidence).
+
+By default no AI model is used: the answer is the passage that fits the question best, copied from the document. Set `SB_ENSEMBLE=true` to have two models on Amazon Bedrock write it instead, which Amazon charges for.
 
 Knowledge gaps are recorded in a JSONL ledger (extensible to other backends). Every refused answer becomes a structured gap record. When the SME responds, the answer is marked indexed and folded into the retrieval corpus.
 
@@ -141,9 +163,13 @@ See `ARCHITECTURE.md` for the full data flow.
 Environment variables (prefix: `SB_`):
 - `SB_RETRIEVAL_BACKEND`: `keyword` (default), `chromadb`, `bedrock_kb`
 - `SB_CONFIDENCE_GATE`: calibrated probability threshold (default: 0.90)
-- `SB_EVIDENCE_GATE`: raw composite threshold (default: 0.55)
+- `SB_EVIDENCE_GATE`: raw composite threshold (default: 0.60)
 - `SB_TOP_K`: retrieval result count (default: 5)
-- `SB_ENSEMBLE_MODELS_STR`: comma-separated model IDs for ensemble (default: two Claude models)
+- `SB_ENSEMBLE`: ask two Bedrock models and compare them (default: false)
+- `SB_ENSEMBLE_MODELS_STR`: comma-separated model IDs for that (default: two Claude models)
+- `SB_BEDROCK_KB_ID`, `SB_BEDROCK_REGION`: which Bedrock knowledge base to search
+- `SB_INDEX_PATH`, `SB_LEDGER_PATH`, `SB_OUTCOMES_PATH`, `SB_CLASSIFIER_PATH`: where the search index, gaps, judged answers and trained gate are kept
+- `SB_EXPERT_TOKEN`: when set, the API accepts experts' answers and verdicts only with this token. Set it anywhere other people can reach, because what an expert says is served as fact
 
 Two thresholds exist because the raw composite is not a probability. `evidence_gate` is used by `ThresholdGate` (uncalibrated, ships active). `confidence_gate` is used by `CalibratedGate` (fitted probability, available after calibration). See ADR 004.
 
@@ -153,7 +179,7 @@ Two thresholds exist because the raw composite is not a probability. `evidence_g
 pytest
 ```
 
-Tests run with no cloud credentials and no optional dependencies. All mocking is done via standard library or pytest fixtures. 121 tests, all passing.
+Tests run with no cloud credentials and no optional dependencies. All mocking is done via standard library or pytest fixtures.
 
 ## Known Boundaries
 
@@ -163,7 +189,7 @@ implementations of this idea never surface at all.
 
 ### The gate is uncalibrated, and says so
 
-`ThresholdGate` compares the raw evidence composite against `evidence_gate` (0.55). That number
+`ThresholdGate` compares the raw evidence composite against `evidence_gate` (0.60). That number
 is a measure of how much supporting evidence was found. It is **not** a probability, and the
 system does not pretend otherwise: `confidence_gate` (0.90) stays deliberately inert until a
 calibrator has been fitted, at which point `CalibratedGate` sets `calibrated=True` on the
@@ -178,45 +204,50 @@ response length and for bullet and bold formatting characters, which measures wh
 here: reliability bins, Expected Calibration Error, Brier score, and implied accuracy at the
 gate. What it waits on is labelled outcomes, which only real use can produce.
 
-### The gap ledger alone cannot train the classifier -- and that is a structural result
+### Refusals alone cannot train it
 
-Every knowledge gap is, by definition, a case the system declined. So a ledger of gaps is a
-dataset of **negatives only**, and logistic regression cannot fit a single class. Rather than
-discovering this in production as a silently useless model, `AbstentionClassifier.fit()` raises
-an explicit error naming the cause and the remedy.
+Every knowledge gap is a case the system declined, so a ledger of gaps holds **negatives only**,
+and logistic regression cannot fit a single class. `AbstentionClassifier.fit()` raises an error
+naming the cause rather than producing a silently useless model.
 
-This is a property of the naive "learn and evolve" design, not of this implementation: any
-system that learns purely from its own refusals is learning from half the evidence. Closing it
-needs the other half -- outcomes for answers the system *did* give, captured as accepted or
-rejected. That is a feedback-collection task, not a modelling one, and the interface for it is
-already in place.
+The other half comes from people: every answer has an ID, and `candor feedback` or
+`POST /api/answers/<id>/verdict` records whether it was right. `train` uses both.
 
-### Citation coverage only becomes diagnostic once answers are generated
+### Some evidence only exists when a model writes the answer
 
-Citation coverage measures how much of an answer is traceable to retrieved text. On the local
-extractive path the answer echoes the retrieved chunk, so coverage approaches 1.0 by
-construction -- the text is supported because it *is* the source. Detecting that a metric is
-self-fulfilling matters: reported uncritically, it would inflate every confidence score in the
-system, which is precisely the trap the prior implementation fell into.
+An answer copied out of a document is supported by that document by definition, so citation
+coverage would always be 1.0 and mean nothing. It is therefore reported as not measured, and what
+decides is whether the passage covers the question. When a model writes the answer, citation
+coverage becomes a real check for invented statements.
 
-Coverage becomes a genuine hallucination check the moment a generative model writes the answer,
-because the model can then assert things the chunks never said. The signal is correctly scoped
-rather than over-trusted, and the composite renormalises over whichever signals were actually
-measured, so nothing silently substitutes a default.
+### What it still cannot do
+
+- Matching is by words, so a question phrased in entirely different words from the document may
+  be refused. The ChromaDB option searches by meaning, but has not been measured on the questions
+  above.
+- Neither the Bedrock models nor the Bedrock knowledge base has been run against the paid
+  service. Both are tested with stand-ins.
+- Scanned PDFs have no text in them. They are reported, not read.
+- Bedrock knowledge bases cannot be added to from here, so an expert's answer has to be put in
+  the source they sync from. The command says so.
 
 ### Status at a glance
 
 | Capability | State |
 |---|---|
 | Ingest (PDF with page numbers, text, markdown) | built, tested |
-| Retrieval: local keyword / ChromaDB / Bedrock KB | built, tested |
+| Retrieval: local keyword | built, tested |
+| Retrieval: Bedrock KB, and Bedrock answering models | built, tested against mocked AWS |
+| Retrieval: ChromaDB | built, optional, not covered by the tests |
 | Abstention with an auditable evidence breakdown | built, tested |
 | Expert-question generation, with deterministic fallback | built, tested |
 | Knowledge-gap ledger, in-memory and JSONL | built, tested |
 | Loop closure: abstain to expert answer to answered | built, proven by an end-to-end test |
 | Calibration machinery (ECE, Brier, accuracy at gate) | built, tested; awaiting labelled outcomes |
+| Answers judged right or wrong, and training from them | built, tested |
 | Abstention classifier and `CalibratedGate` | built, tested; refuses to fit on one class |
 | SageMaker fine-tune and calibration jobs | built, tested against mocked AWS |
+
 ## Learning Pipeline
 
 Once training data exists:
@@ -236,6 +267,7 @@ Decision records in `docs/adr/`:
 - 004: Raw composite is not a probability; gate must be calibrated
 - 005: Retrieval carries factual recall; fine-tuning targets form and phrasing
 - 006: "Not measured" is modelled as `None`, not 0.0
+- 007: Whether the question is covered decides, more than similarity
 
 ## License
 

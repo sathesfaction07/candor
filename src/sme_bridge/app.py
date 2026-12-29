@@ -1,19 +1,25 @@
+import hmac
 import logging
 import time
+import uuid
 from pathlib import Path
+from typing import Any
 
 from flask import Flask, jsonify, request
 from flask.typing import ResponseReturnValue
 from pydantic import BaseModel, ValidationError
 
+from sme_bridge.assemble import build_engine
 from sme_bridge.config import settings
-from sme_bridge.core.engine import Engine
-from sme_bridge.core.ensemble import EnsembleClient
 from sme_bridge.core.gate import ThresholdGate
-from sme_bridge.core.ledger import get_ledger
-from sme_bridge.learning.calibration import CalibrationReport, load_eval_examples
+from sme_bridge.learning.calibration import (
+    CalibrationReport,
+    compute_calibration_report,
+    load_eval_examples,
+)
 from sme_bridge.learning.classifier import CalibratedGate
-from sme_bridge.retrieval import get_retrieval_backend
+from sme_bridge.learning.outcomes import Outcome, OutcomeLog
+from sme_bridge.retrieval import SearchUnavailableError
 
 logging.basicConfig(
     level=settings.log_level,
@@ -24,23 +30,10 @@ logger = logging.getLogger("sme_bridge")
 
 app = Flask(__name__)
 
-retrieval = get_retrieval_backend(
-    settings.retrieval_backend,
-    bedrock_kb_id=None,
-    region=settings.bedrock_region,
-)
-ledger = get_ledger(settings.ledger_backend, path=settings.ledger_path)
-
-ensemble_client: EnsembleClient | None = None
-gate: ThresholdGate | CalibratedGate = ThresholdGate(threshold=settings.evidence_gate)
+engine = build_engine(settings)
+ledger = engine.ledger
+outcomes = OutcomeLog(settings.outcomes_path)
 calibration_report: CalibrationReport | None = None
-
-engine = Engine(
-    retrieval=retrieval,
-    ledger=ledger,
-    ensemble=ensemble_client,
-    gate=gate,
-)
 
 START_TIME = time.time()
 request_count = 0
@@ -55,6 +48,32 @@ class AnswerGapRequest(BaseModel):
     answered_by: str = "sme"
 
 
+class VerdictRequest(BaseModel):
+    correct: bool
+    judged_by: str = "user"
+
+
+def _body() -> dict[str, Any]:
+    """The request's JSON object. Anything else becomes a plain 400, not a crash."""
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
+def _bad_request(e: ValidationError) -> ResponseReturnValue:
+    details = e.errors(include_url=False, include_context=False, include_input=False)
+    return jsonify({"error": "Invalid request", "details": details}), 400
+
+
+def _expert_only() -> ResponseReturnValue | None:
+    """What an expert says is served as fact afterwards, so it can be put behind a token."""
+    given = request.headers.get("Authorization", "").removeprefix("Bearer ")
+    if settings.expert_token and not hmac.compare_digest(
+        given.encode(), settings.expert_token.encode()
+    ):
+        return jsonify({"error": "An expert token is needed for this"}), 401
+    return None
+
+
 @app.get("/health")
 def health() -> ResponseReturnValue:
     return jsonify(
@@ -63,7 +82,7 @@ def health() -> ResponseReturnValue:
             "uptime_seconds": round(time.time() - START_TIME, 1),
             "requests_served": request_count,
             "retrieval_backend": settings.retrieval_backend,
-            "gate_calibrated": isinstance(gate, CalibratedGate),
+            "gate_calibrated": isinstance(engine.gate, CalibratedGate),
         }
     )
 
@@ -74,21 +93,26 @@ def handle_query() -> ResponseReturnValue:
     request_count += 1
 
     try:
-        req = QueryRequest(**request.get_json())
+        req = QueryRequest(**_body())
     except ValidationError as e:
-        return jsonify({"error": "Invalid request", "details": e.errors()}), 400
+        return _bad_request(e)
 
     if not req.query.strip():
         return jsonify({"error": "Query cannot be empty"}), 400
 
     logger.info(f"Query: {req.query}")
-    answer = engine.answer(req.query, top_k=settings.top_k)
+    try:
+        answer = engine.answer(req.query, top_k=settings.top_k)
+    except SearchUnavailableError as e:
+        logger.error(str(e))
+        return jsonify({"error": "Search is unavailable. This was not recorded as a gap"}), 503
 
     response = {
         "answered": answer.answered,
         "text": answer.text,
         "confidence": {
             "retrieval_support": answer.confidence.retrieval_support,
+            "question_coverage": answer.confidence.question_coverage,
             "ensemble_agreement": answer.confidence.ensemble_agreement,
             "citation_coverage": answer.confidence.citation_coverage,
             "composite": answer.confidence.composite,
@@ -112,12 +136,21 @@ def handle_query() -> ResponseReturnValue:
             "calibrated_probability"
         )
 
-    if not answer.answered:
-        gaps = ledger.list_open()
-        if gaps:
-            latest = gaps[-1]
-            response["gap_id"] = latest.gap_id
-            response["sme_question"] = latest.sme_question
+    if answer.answered:
+        response["answer_id"] = uuid.uuid4().hex[:8]
+        outcomes.record(
+            Outcome(
+                answer_id=response["answer_id"],
+                query=req.query,
+                text=answer.text,
+                confidence=answer.confidence,
+            )
+        )
+    else:
+        # The gap this very question made. "The latest open gap" would be someone else's
+        # whenever two people ask at once.
+        response["gap_id"] = answer.gap_id
+        response["sme_question"] = answer.text
 
     return jsonify(response)
 
@@ -145,6 +178,9 @@ def list_gaps() -> ResponseReturnValue:
 
 @app.post("/api/gaps/<gap_id>/answer")
 def answer_gap(gap_id: str) -> ResponseReturnValue:
+    if refused := _expert_only():
+        return refused
+
     gap = ledger.get(gap_id)
     if not gap:
         return jsonify({"error": f"Gap not found: {gap_id}"}), 404
@@ -153,9 +189,9 @@ def answer_gap(gap_id: str) -> ResponseReturnValue:
         return jsonify({"error": f"Gap already answered: {gap_id}"}), 400
 
     try:
-        req = AnswerGapRequest(**request.get_json())
+        req = AnswerGapRequest(**_body())
     except ValidationError as e:
-        return jsonify({"error": "Invalid request", "details": e.errors()}), 400
+        return _bad_request(e)
 
     if not req.answer.strip():
         return jsonify({"error": "Answer cannot be empty"}), 400
@@ -163,7 +199,7 @@ def answer_gap(gap_id: str) -> ResponseReturnValue:
     engine.ingest_sme_answer(gap_id, req.answer, req.answered_by)
     updated_gap = ledger.get(gap_id)
 
-    logger.info(f"Gap {gap_id} answered and indexed")
+    logger.info(f"Gap {gap_id}: {updated_gap.status if updated_gap else 'unknown'}")
 
     return jsonify(
         {
@@ -174,18 +210,32 @@ def answer_gap(gap_id: str) -> ResponseReturnValue:
     )
 
 
+@app.post("/api/answers/<answer_id>/verdict")
+def judge_answer(answer_id: str) -> ResponseReturnValue:
+    if refused := _expert_only():
+        return refused
+    try:
+        req = VerdictRequest(**_body())
+    except ValidationError as e:
+        return _bad_request(e)
+    if not outcomes.judge(answer_id, req.correct, req.judged_by):
+        return jsonify({"error": f"Answer not found: {answer_id}"}), 404
+    return jsonify({"answer_id": answer_id, "correct": req.correct})
+
+
 @app.get("/api/calibration")
 def get_calibration() -> ResponseReturnValue:
+    if calibration_report is None:
+        load_calibration(settings.calibration_path)
     if calibration_report is None:
         return jsonify(
             {
                 "calibrated": False,
                 "message": (
                     "The gate is UNCALIBRATED. The threshold of "
-                    f"{settings.confidence_gate:.2f} operates on a raw evidence composite, "
+                    f"{settings.evidence_gate:.2f} operates on a raw evidence composite, "
                     "not a probability. To obtain a calibrated gate where 0.90 means '90% "
-                    "likely correct,' run the 'calibrate' command against a labelled "
-                    "evaluation dataset (query, prediction_confidence, is_correct). Until "
+                    "likely correct,' judge answers as they are given, then run 'train'. Until "
                     "then, the gate's threshold is a heuristic tuning knob, not a statistical "
                     "guarantee."
                 ),
@@ -207,8 +257,6 @@ def get_calibration() -> ResponseReturnValue:
 
 def load_calibration(report_path: str | Path) -> None:
     global calibration_report
-    from sme_bridge.learning.calibration import compute_calibration_report
-
     examples = load_eval_examples(str(report_path))
     if examples:
         calibration_report = compute_calibration_report(
@@ -218,7 +266,5 @@ def load_calibration(report_path: str | Path) -> None:
 
 
 def set_gate(new_gate: ThresholdGate | CalibratedGate) -> None:
-    global gate
-    gate = new_gate
-    engine.gate = gate
-    logger.info(f"Gate updated: {type(gate).__name__}")
+    engine.gate = new_gate
+    logger.info(f"Gate updated: {type(new_gate).__name__}")

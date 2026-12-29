@@ -2,72 +2,60 @@ import logging
 import re
 
 from sme_bridge.models import Citation, RetrievedChunk
+from sme_bridge.words import content_words, numbers
 
 logger = logging.getLogger(__name__)
+
+# A sentence is supported when one passage holds this share of the words that carry its
+# meaning, and every number in it. Counting any three shared words, as this once did, let
+# "the", "must" and "be" vouch for a sentence the source never said.
+SUPPORT = 0.6
 
 
 def extract_citations(
     answer_text: str,
     retrieved: list[RetrievedChunk],
 ) -> tuple[list[Citation], float]:
-    if not answer_text.strip():
-        return [], 0.0
-    sentences = _split_sentences(answer_text)
+    sentences = split_sentences(answer_text)
     if not sentences:
         return [], 0.0
     citations = []
-    supported_count = 0
     for sentence in sentences:
-        found_support = False
         for ret in retrieved:
-            spans = _find_supporting_spans(sentence, ret.chunk.text)
-            if spans:
-                for span in spans:
-                    citations.append(
-                        Citation(
-                            chunk_id=ret.chunk.chunk_id,
-                            doc_id=ret.chunk.doc_id,
-                            page=ret.chunk.page,
-                            quoted_span=span,
-                        )
-                    )
-                found_support = True
+            span = _supporting_span(sentence, ret.chunk.text)
+            if span:
+                citations.append(cite(ret, span))
                 break
-        if found_support:
-            supported_count += 1
-    coverage = supported_count / len(sentences)
-    return citations, coverage
+    return citations, len(citations) / len(sentences)
 
 
-def _split_sentences(text: str) -> list[str]:
-    text = text.strip()
-    if not text:
-        return []
-    sentences = re.split(r'(?<=[.!?])\s+', text)
-    return [s.strip() for s in sentences if s.strip()]
+def cite(ret: RetrievedChunk, span: str) -> Citation:
+    return Citation(
+        chunk_id=ret.chunk.chunk_id,
+        doc_id=ret.chunk.doc_id,
+        page=ret.chunk.page,
+        quoted_span=span,
+    )
 
 
-def _find_supporting_spans(sentence: str, chunk_text: str, min_word_overlap: int = 3) -> list[str]:
-    sentence_words = set(re.findall(r'\w+', sentence.lower()))
-    if len(sentence_words) < min_word_overlap:
-        return []
-    chunk_windows = _sliding_windows(chunk_text, window_size=50)
-    matches = []
-    for window in chunk_windows:
-        window_words = set(re.findall(r'\w+', window.lower()))
-        overlap = len(sentence_words & window_words)
-        if overlap >= min_word_overlap:
-            matches.append(window)
-    if not matches:
-        return []
-    return [matches[0]]
+def split_sentences(text: str) -> list[str]:
+    return [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n\s*\n", text) if s.strip()]
+
+
+def _supporting_span(sentence: str, chunk_text: str) -> str | None:
+    wanted, figures = content_words(sentence), numbers(sentence)
+    if not wanted:
+        return None
+    best, best_share = None, 0.0
+    for window in _sliding_windows(chunk_text, window_size=50):
+        share = len(wanted & content_words(window)) / len(wanted)
+        if share > best_share and figures <= numbers(window):
+            best, best_share = window, share
+    return best if best_share >= SUPPORT else None
 
 
 def _sliding_windows(text: str, window_size: int) -> list[str]:
     words = text.split()
     if len(words) <= window_size:
         return [text]
-    windows = []
-    for i in range(len(words) - window_size + 1):
-        windows.append(" ".join(words[i : i + window_size]))
-    return windows
+    return [" ".join(words[i : i + window_size]) for i in range(len(words) - window_size + 1)]

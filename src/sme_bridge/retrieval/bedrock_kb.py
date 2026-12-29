@@ -4,7 +4,7 @@ import boto3
 
 from sme_bridge.models import Chunk, RetrievedChunk
 
-from .base import RetrievalBackend
+from .base import RetrievalBackend, SearchUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -13,12 +13,12 @@ class BedrockKBBackend(RetrievalBackend):
     def __init__(self, knowledge_base_id: str = "", region: str = "us-east-1", **kwargs):
         self.kb_id = knowledge_base_id
         self.client = boto3.client("bedrock-agent-runtime", region_name=region)
-        self._chunk_map: dict[str, Chunk] = {}
 
     def search(self, query: str, top_k: int = 5) -> list[RetrievedChunk]:
+        # An outage must not look like "nothing found": that would be filed as a gap in the
+        # documents, and an expert would be asked something the documents already answer.
         if not self.kb_id:
-            logger.error("Bedrock KB ID not configured")
-            return []
+            raise SearchUnavailableError("No knowledge base ID configured (SB_BEDROCK_KB_ID)")
 
         try:
             response = self.client.retrieve(
@@ -27,26 +27,28 @@ class BedrockKBBackend(RetrievalBackend):
                 retrievalConfiguration={"vectorSearchConfiguration": {"numberOfResults": top_k}},
             )
         except Exception as e:
-            logger.error(f"Bedrock KB retrieval failed: {e}")
-            return []
+            raise SearchUnavailableError(f"Bedrock KB retrieval failed: {e}") from e
 
         results = []
-        for result in response.get("retrievalResults", []):
-            metadata = result.get("metadata", {})
-            score = result.get("score", 0.0)
-
-            chunk_id = metadata.get("chunk_id", "")
-            chunk = self._chunk_map.get(chunk_id)
-            if chunk:
-                results.append(RetrievedChunk(chunk=chunk, score=score))
+        for n, result in enumerate(response.get("retrievalResults", [])):
+            text = result.get("content", {}).get("text", "")
+            if not text:
+                continue
+            meta = result.get("metadata", {})
+            uri = result.get("location", {}).get("s3Location", {}).get("uri", "")
+            page = meta.get("x-amz-bedrock-kb-document-page-number")
+            chunk = Chunk(
+                chunk_id=str(meta.get("chunk_id") or meta.get("x-amz-bedrock-kb-chunk-id") or n),
+                doc_id=str(meta.get("doc_id") or uri.rsplit("/", 1)[-1] or "knowledge base"),
+                text=text,
+                page=int(page) if page is not None else None,
+            )
+            results.append(RetrievedChunk(chunk=chunk, score=result.get("score", 0.0)))
 
         return results
 
     def index(self, chunks: list[Chunk]) -> int:
-        for chunk in chunks:
-            self._chunk_map[chunk.chunk_id] = chunk
-        logger.info(
-            "Bedrock KB indexing is managed via S3 data source sync "
-            "— not supported via this interface"
+        logger.warning(
+            "Bedrock KB is filled by syncing its S3 source, not from here, so nothing was indexed"
         )
         return 0

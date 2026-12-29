@@ -16,17 +16,8 @@ def generate_sme_question(
     context = "\n\n".join(
         f"[{r.chunk.doc_id}, page {r.chunk.page}]\n{r.chunk.text}" for r in retrieved
     )
-    ensemble_str = (
-        f"{confidence.ensemble_agreement:.2f}"
-        if confidence.ensemble_agreement is not None
-        else "not measured (fewer than two models answered)"
-    )
     prompt = SME_QUESTION_GENERATION.format(
-        query=query,
-        context=context,
-        retrieval_support=confidence.retrieval_support,
-        citation_coverage=confidence.citation_coverage,
-        ensemble_agreement=ensemble_str,
+        query=query, context=context, evidence=_evidence_lines(confidence)
     )
     if llm_generate:
         try:
@@ -36,34 +27,34 @@ def generate_sme_question(
     return _fallback_question(query, retrieved, confidence)
 
 
+def _evidence_lines(confidence: ConfidenceBreakdown) -> str:
+    return "\n".join(
+        f"- {name.replace('_', ' ')}: {score:.2f}" for name, score in confidence.measured().items()
+    )
+
+
 def _fallback_question(
     query: str,
     retrieved: list[RetrievedChunk],
     confidence: ConfidenceBreakdown,
 ) -> str:
     docs = ", ".join(dict.fromkeys(r.chunk.doc_id for r in retrieved[:3])) or "no documents"
-    agreement = (
-        f"{confidence.ensemble_agreement:.2f}"
-        if confidence.ensemble_agreement is not None
-        else "not measured"
-    )
-    measured = {
-        "retrieval support": confidence.retrieval_support,
-        "citation coverage": confidence.citation_coverage,
-    }
-    if confidence.ensemble_agreement is not None:
-        measured["ensemble agreement"] = confidence.ensemble_agreement
+    measured = confidence.measured()
     weakest = min(measured, key=lambda k: measured[k])
     asks = {
-        "retrieval support": (
+        "retrieval_support": (
             "the documents on file do not appear to cover this case at all, so please state "
             "which document or clause governs it, or confirm that none does"
         ),
-        "citation coverage": (
+        "citation_coverage": (
             "the retrieved text is related but does not directly state an answer, so please "
             "confirm the correct answer and which passage supports it"
         ),
-        "ensemble agreement": (
+        "question_coverage": (
+            "the documents touch on this but never mention part of what was asked, so please "
+            "answer that part, or say which document covers it"
+        ),
+        "ensemble_agreement": (
             "the available sources support more than one reading, so please state which "
             "reading is correct and why the other is wrong"
         ),
@@ -73,10 +64,8 @@ def _fallback_question(
 Closest material on file: {docs}
 
 Not answered: the evidence was too weak to rely on (composite {confidence.composite:.2f}):
-- retrieval support: {confidence.retrieval_support:.2f}
-- citation coverage: {confidence.citation_coverage:.2f}
-- ensemble agreement: {agreement}
+{_evidence_lines(confidence)}
 
-The weakest signal was {weakest}, meaning {asks[weakest]}.
+The weakest signal was {weakest.replace("_", " ")}, meaning {asks[weakest]}.
 
 Your answer will be added to the knowledge base, so please make it self-contained."""

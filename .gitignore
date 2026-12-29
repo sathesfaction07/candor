@@ -28,3 +28,5 @@ env/
 .chromadb/
 *.jsonl
 .DS_Store
+knowledge_index.json
+*.joblib

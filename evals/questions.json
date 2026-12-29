@@ -1,0 +1,39 @@
+{
+ "note": "Written by hand against data/*.txt. 'answerable' means the documents state the answer. The tuning half was used to choose how evidence is weighed; the check half was not.",
+ "tuning": [
+  {"q": "How must battery compartments be secured?", "answerable": true, "expect": "screw"},
+  {"q": "At what temperature must thermal fuses activate?", "answerable": true, "expect": "85"},
+  {"q": "How long can exposed cords on window coverings be?", "answerable": true, "expect": "6 inches"},
+  {"q": "Are books exempt from small parts regulations?", "answerable": true, "expect": "Books"},
+  {"q": "What are the dimensions of the small parts test cylinder?", "answerable": true, "expect": "31.7"},
+  {"q": "How many wash cycles must flame resistance survive?", "answerable": true, "expect": "50"},
+  {"q": "Which standard must charging circuits comply with?", "answerable": true, "expect": "62368"},
+  {"q": "Who is responsible for ensuring products comply with safety standards?", "answerable": true, "expect": "Manufacturers"},
+  {"q": "Which lab do we send toy drones to for testing?", "answerable": false},
+  {"q": "What is the fine for selling a product without warning labels?", "answerable": false},
+  {"q": "How do I reset my warehouse password?", "answerable": false},
+  {"q": "Which colour should warning labels be?", "answerable": false},
+  {"q": "How long must we keep test records for battery packs?", "answerable": false},
+  {"q": "What is the exact gauss limit for magnets in children's toys?", "answerable": false},
+  {"q": "Who approves refunds for recalled cribs?", "answerable": false},
+  {"q": "What insurance do window covering suppliers need?", "answerable": false}
+ ],
+ "check": [
+  {"q": "What force makes a breakaway tension device release?", "answerable": true, "expect": "6 pounds"},
+  {"q": "What should snug-fitting sleepwear labels say?", "answerable": true, "expect": "SNUG"},
+  {"q": "What must lithium ion battery packs include?", "answerable": true, "expect": "overcharge"},
+  {"q": "What is the maximum char length in vertical flame tests?", "answerable": true, "expect": "7 inches"},
+  {"q": "Where must warning labels be placed?", "answerable": true, "expect": "packaging"},
+  {"q": "What happens when multiple magnets are swallowed?", "answerable": true, "expect": "injur"},
+  {"q": "Which standard series applies in the EU?", "answerable": true, "expect": "EN 71"},
+  {"q": "Are projectile features allowed in toys for ages 3-6?", "answerable": true, "expect": "velocity"},
+  {"q": "What is the phone number for the recall team?", "answerable": false},
+  {"q": "How much does third-party testing cost?", "answerable": false},
+  {"q": "Which supplier makes our wooden train sets?", "answerable": false},
+  {"q": "What noise level is permitted for musical toys?", "answerable": false},
+  {"q": "How many days do we have to report an injury?", "answerable": false},
+  {"q": "Can electric scooters be shipped by air?", "answerable": false},
+  {"q": "What age is suitable for chemistry sets?", "answerable": false},
+  {"q": "Which form do I fill in to import furniture?", "answerable": false}
+ ]
+}

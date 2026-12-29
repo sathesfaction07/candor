@@ -2,33 +2,33 @@
  "known": {
   "answered": true,
   "text": "Battery compartments must be secure: screw-secured, or needing tools to open.",
-  "evidence": 0.72,
+  "evidence": 0.86,
   "agreement": 0.85,
   "gate": "Confidence meets threshold",
   "sources": [
-   "toy-safety-addendum.txt"
+   "product-safety-guidelines.txt"
   ]
  },
  "unknown": {
   "answered": false,
-  "text": "A user asked: \"Which lab do we send toy drones to?\"\n\nClosest material on file: toy-safety-addendum.txt\n\nNot answered: the evidence was too weak to rely on (composite 0.05):\n- retrieval support: 0.13\n- citation coverage: 0.00\n- ensemble agreement: 0.00\n\nThe weakest signal was citation coverage, meaning the retrieved text is related but does not directly state an answer, so please confirm the correct answer and which passage supports it.\n\nYour answer will be added to the knowledge base, so please make it self-contained.",
-  "evidence": 0.05,
+  "text": "A user asked: \"Which lab do we send toy drones to?\"\n\nClosest material on file: toy-safety-addendum.txt\n\nNot answered: the evidence was too weak to rely on (composite 0.11):\n- retrieval support: 0.27\n- question coverage: 0.14\n- citation coverage: 0.00\n- ensemble agreement: 0.00\n\nThe weakest signal was citation coverage, meaning the retrieved text is related but does not directly state an answer, so please confirm the correct answer and which passage supports it.\n\nYour answer will be added to the knowledge base, so please make it self-contained.",
+  "evidence": 0.11,
   "agreement": 0.0,
-  "gate": "Confidence below threshold (0.05 < 0.55); weakest measured component: citation_coverage (0.00)",
+  "gate": "Confidence below threshold (0.11 < 0.60); weakest measured component: citation_coverage (0.00)",
   "sources": []
  },
  "recorded_gap": {
   "question": "Which lab do we send toy drones to?",
-  "asks_the_expert": "A user asked: \"Which lab do we send toy drones to?\"\n\nClosest material on file: toy-safety-addendum.txt\n\nNot answered: the evidence was too weak to rely on (composite 0.05):\n- retrieval support: 0.13\n- citation coverage: 0.00\n- ensemble agreement: 0.00\n\nThe weakest signal was citation coverage, meaning the retrieved text is related but does not directly state an answer, so please confirm the correct answer and which passage supports it.\n\nYour answer will be added to the knowledge base, so please make it self-contained."
+  "asks_the_expert": "A user asked: \"Which lab do we send toy drones to?\"\n\nClosest material on file: toy-safety-addendum.txt\n\nNot answered: the evidence was too weak to rely on (composite 0.11):\n- retrieval support: 0.27\n- question coverage: 0.14\n- citation coverage: 0.00\n- ensemble agreement: 0.00\n\nThe weakest signal was citation coverage, meaning the retrieved text is related but does not directly state an answer, so please confirm the correct answer and which passage supports it.\n\nYour answer will be added to the knowledge base, so please make it self-contained."
  },
  "asked_again": {
   "answered": true,
   "text": "Toy drones go to the Pune lab. Book a slot two weeks ahead.",
-  "evidence": 0.9,
+  "evidence": 0.94,
   "agreement": 0.93,
   "gate": "Confidence meets threshold",
   "sources": [
-   "sme_answer_cffc076d-6b79-4276-a9dd-66fd7885043b"
+   "sme_answer_3009d6fc-15ec-463c-851b-7fce7d5dffdc"
   ]
  },
  "gaps_still_open": 0

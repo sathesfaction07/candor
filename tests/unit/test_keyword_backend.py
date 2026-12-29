@@ -1,4 +1,6 @@
+from sme_bridge.models import Chunk
 from sme_bridge.retrieval import get_retrieval_backend
+from sme_bridge.retrieval.keyword import KeywordBackend
 
 
 def test_keyword_backend_finds_relevant_chunk(sample_chunks):
@@ -57,3 +59,24 @@ def test_keyword_backend_index_empty():
     backend = get_retrieval_backend("keyword")
     count = backend.index([])
     assert count == 0
+
+
+def _chunk(doc, text):
+    return Chunk(chunk_id=f"{doc}-{text[:5]}", doc_id=doc, text=text)
+
+
+def test_indexing_adds_and_a_document_replaces_only_itself(tmp_path):
+    path = str(tmp_path / "index.json")
+    backend = KeywordBackend(path)
+    backend.index([_chunk("a", "magnets enclosed"), _chunk("b", "battery screws")])
+    backend.index([_chunk("a", "magnets sealed")])
+    # Opened afresh, as the next command would.
+    saved = KeywordBackend(path)
+    assert sorted(c.text for c in saved.chunks) == ["battery screws", "magnets sealed"]
+    assert saved.search("battery")[0].chunk.doc_id == "b"
+
+
+def test_singular_finds_plural():
+    backend = KeywordBackend()
+    backend.index([_chunk("a", "Batteries go in a locked compartment.")])
+    assert backend.search("battery")

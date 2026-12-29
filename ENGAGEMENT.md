@@ -17,7 +17,7 @@ The senior colleagues are the bottleneck, and their answers never make it back i
 | Observed | What it meant |
 |:--|:--|
 | A wrong answer about a procedure costs more than no answer | The assistant has to be allowed to refuse, and refusing must be the designed path, not an error |
-| An earlier internal attempt scored its own confidence from response length and formatting | Confidence has to come from evidence (retrieval support, citation coverage, agreement between models), and the breakdown has to be visible to a reviewer |
+| An earlier internal attempt scored its own confidence from response length and formatting | Confidence has to come from evidence (retrieval support, how much of the question is covered, citation coverage, agreement between models), and the breakdown has to be visible to a reviewer |
 | The real knowledge is in experts' heads, not the documents | Every refusal should become a precise question for an expert, and the expert's answer should make the next identical question succeed |
 | The customer will ask "how accurate is it?" | A threshold on an evidence score is not a probability. Claiming "90% confident" requires calibration on labelled outcomes, which do not exist on day one |
 
@@ -32,6 +32,7 @@ the customer's existing chat tool is where a UI belongs, as an integration.
 - A confidence breakdown on every answer, with "not measured" modelled as `None` rather than 0.
 - An abstention gate, an expert-question generator, a knowledge-gap ledger, and the loop that
   folds an expert's answer back into the index.
+- Feedback on every answer given, which with the refusals is what the calibrated gate learns from.
 - Calibration machinery (reliability bins, expected calibration error, Brier score) ready for the
   day labelled outcomes exist.
 
@@ -42,6 +43,7 @@ the customer's existing chat tool is where a UI belongs, as an integration.
 | The loop closes: abstain, ask the expert, answer next time | End-to-end test of the whole path | `pytest tests/e2e/test_workflow.py` |
 | Unmeasured agreement is never treated as disagreement | Test asserts it scores strictly higher than measured disagreement | `pytest tests/unit/test_confidence.py` |
 | A probability-style threshold on a raw score would refuse almost everything | The end-to-end test shows a strict gate still refusing after the expert's answer, and the shipped evidence gate answering | `pytest tests/e2e/test_workflow.py` |
+| It stays quiet when the documents do not answer | 16 questions kept back from tuning: 7 of 8 answered correctly, 8 of 8 refused correctly, on two sample documents | `pytest tests/unit/test_evals.py` |
 | The classifier refuses to train on refusals alone | A ledger of gaps is one class; fitting raises and says both classes are needed | `pytest tests/unit/test_cli.py` |
 
 The whole suite runs with no cloud credentials: `pytest`.
@@ -66,9 +68,10 @@ from that trade-off together with the customer.
 - **Labelled outcomes are the real dependency.** Without accepted or rejected answers, the gate
   stays uncalibrated. Collecting them is a workflow change for the experts and has to be agreed
   in phase 1.
-- **Citation coverage is self-fulfilling on the extractive path.** It becomes a real
-  hallucination check only when a generative model writes the answer; the composite already
-  reweights over the signals that were measured.
+- **Citation coverage means something only when a model writes the answer.** For copied answers it
+  is reported as not measured, and the decision rests on whether the passage covers the question.
+- **What an expert says is served as fact.** Set `SB_EXPERT_TOKEN` before anyone else can reach
+  the API.
 
 ## Feedback for the platform team
 

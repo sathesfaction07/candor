@@ -1,21 +1,22 @@
 import json
 import logging
+import uuid
 from pathlib import Path
 
 import click
 
-from sme_bridge.config import Settings, settings
-from sme_bridge.core.engine import Engine
-from sme_bridge.core.gate import ThresholdGate
+from sme_bridge.assemble import build_engine
+from sme_bridge.config import Settings
 from sme_bridge.core.ledger import get_ledger
-from sme_bridge.ingest import get_reader
+from sme_bridge.ingest import READERS, get_reader
 from sme_bridge.learning.calibration import (
     compute_calibration_report,
     load_eval_examples,
 )
 from sme_bridge.learning.classifier import AbstentionClassifier
+from sme_bridge.learning.outcomes import Outcome, OutcomeLog
 from sme_bridge.learning.training_data import build_training_examples
-from sme_bridge.retrieval import get_retrieval_backend
+from sme_bridge.retrieval import SearchUnavailableError, open_backend
 
 logging.basicConfig(
     level="INFO",
@@ -38,46 +39,48 @@ def cli() -> None:
 
 @cli.command()
 @click.argument("path", type=click.Path(exists=True))
-@click.option("--backend", default="keyword", help="Retrieval backend")
-def ingest(path: str, backend: str) -> None:
+@click.option("--backend", default=None, help="Retrieval backend (default: SB_RETRIEVAL_BACKEND)")
+def ingest(path: str, backend: str | None) -> None:
     doc_path = Path(path)
-    retrieval = get_retrieval_backend(backend, bedrock_kb_id=None, region=settings.bedrock_region)
-
+    files = [doc_path]
     if doc_path.is_dir():
-        all_chunks = []
-        for file_path in sorted(doc_path.iterdir()):
-            if file_path.is_file():
-                reader = get_reader(file_path)
-                chunks = reader.read(file_path)
-                all_chunks.extend(chunks)
-        count = retrieval.index(all_chunks)
-        click.echo(f"Indexed {count} chunks from {len(list(doc_path.iterdir()))} files")
-    else:
-        reader = get_reader(doc_path)
-        chunks = reader.read(doc_path)
-        count = retrieval.index(chunks)
-        click.echo(f"Indexed {count} chunks from {doc_path.name}")
+        files = sorted(p for p in doc_path.iterdir() if p.is_file())
+    # One picture or spreadsheet in a folder should not stop the documents beside it.
+    readable = [f for f in files if f.suffix.lower() in READERS]
+    if doc_path.is_file() and not readable:
+        raise click.ClickException(
+            f"Cannot read {doc_path.name}. Supported: {', '.join(sorted(READERS))}"
+        )
+    for skipped in sorted(set(files) - set(readable)):
+        click.secho(f"Skipped {skipped.name}: not a supported type", fg="yellow")
+
+    chunks = [chunk for f in readable for chunk in get_reader(f).read(f)]
+    count = open_backend(Settings(), backend).index(chunks)
+    if chunks and not count:
+        raise click.ClickException("This backend cannot be filled from here. Sync its own source")
+    where = f"{len(readable)} files" if doc_path.is_dir() else doc_path.name
+    click.echo(f"Indexed {count} chunks from {where}")
 
 
 @cli.command()
 @click.argument("query")
-@click.option("--backend", default="keyword", help="Retrieval backend")
+@click.option("--backend", default=None, help="Retrieval backend (default: SB_RETRIEVAL_BACKEND)")
 @click.option("--top-k", default=5, help="Number of results to retrieve")
-def ask(query: str, backend: str, top_k: int) -> None:
-    retrieval = get_retrieval_backend(backend, bedrock_kb_id=None, region=settings.bedrock_region)
-    ledger = _ledger()
-    gate = ThresholdGate(threshold=settings.evidence_gate)
-    engine = Engine(retrieval=retrieval, ledger=ledger, gate=gate)
-
-    answer = engine.answer(query, top_k=top_k)
+def ask(query: str, backend: str | None, top_k: int) -> None:
+    settings = Settings()
+    try:
+        answer = build_engine(settings, backend).answer(query, top_k=top_k)
+    except SearchUnavailableError as e:
+        raise click.ClickException(str(e)) from e
 
     click.secho("\n=== Confidence Breakdown ===", fg="blue", bold=True)
-    click.echo(f"Retrieval support:   {answer.confidence.retrieval_support:.2f}")
-    if answer.confidence.ensemble_agreement is not None:
-        click.echo(f"Ensemble agreement:  {answer.confidence.ensemble_agreement:.2f}")
-    else:
-        click.echo("Ensemble agreement:  not measured")
-    click.echo(f"Citation coverage:   {answer.confidence.citation_coverage:.2f}")
+    for label, score in (
+        ("Retrieval support", answer.confidence.retrieval_support),
+        ("Question coverage", answer.confidence.question_coverage),
+        ("Ensemble agreement", answer.confidence.ensemble_agreement),
+        ("Citation coverage", answer.confidence.citation_coverage),
+    ):
+        click.echo(f"{label + ':':<21}" + ("not measured" if score is None else f"{score:.2f}"))
     click.echo(f"Composite:           {answer.confidence.composite:.2f}")
     click.echo(f"Calibrated:          {answer.confidence.calibrated}")
     click.echo(f"Gate reason:         {answer.confidence.components.get('gate_reason', 'N/A')}")
@@ -89,16 +92,37 @@ def ask(query: str, backend: str, top_k: int) -> None:
             click.secho("\n=== Citations ===", fg="cyan")
             for i, cit in enumerate(answer.citations, 1):
                 page_str = f", page {cit.page}" if cit.page else ""
-                click.echo(f"{i}. [{cit.doc_id}{page_str}] \"{cit.quoted_span}\"")
+                click.echo(f'{i}. [{cit.doc_id}{page_str}] "{cit.quoted_span}"')
+        answer_id = uuid.uuid4().hex[:8]
+        OutcomeLog(settings.outcomes_path).record(
+            Outcome(
+                answer_id=answer_id,
+                query=query,
+                text=answer.text,
+                confidence=answer.confidence,
+            )
+        )
+        click.echo(f"\nWas this right? candor feedback {answer_id} right|wrong")
     else:
         click.secho("\n=== ABSTAINED ===", fg="yellow", bold=True)
         click.echo("The system lacks confidence to answer. Generated SME question:\n")
         click.echo(answer.text)
+        click.echo(f"\nGap ID: {answer.gap_id}")
 
 
 @cli.command()
-@click.option("--backend", default="keyword", help="Retrieval backend")
-def gaps(backend: str) -> None:
+@click.argument("answer_id")
+@click.argument("verdict", type=click.Choice(["right", "wrong"]))
+@click.option("--by", default="user", help="Who is saying so")
+def feedback(answer_id: str, verdict: str, by: str) -> None:
+    """Says whether an answer was right. This is what `train` learns from."""
+    if not OutcomeLog(Settings().outcomes_path).judge(answer_id, verdict == "right", by):
+        raise click.ClickException(f"No answer with ID {answer_id}")
+    click.echo(f"Recorded: {answer_id} was {verdict}")
+
+
+@cli.command()
+def gaps() -> None:
     ledger = _ledger()
     open_gaps = ledger.list_open()
 
@@ -119,28 +143,28 @@ def gaps(backend: str) -> None:
 @cli.command()
 @click.argument("gap_id")
 @click.argument("sme_answer")
-@click.option("--backend", default="keyword", help="Retrieval backend")
+@click.option("--backend", default=None, help="Retrieval backend (default: SB_RETRIEVAL_BACKEND)")
 @click.option("--answered-by", default="sme", help="Who answered this gap")
-def answer(gap_id: str, sme_answer: str, backend: str, answered_by: str) -> None:
-    retrieval = get_retrieval_backend(backend, bedrock_kb_id=None, region=settings.bedrock_region)
+def answer(gap_id: str, sme_answer: str, backend: str | None, answered_by: str) -> None:
     ledger = _ledger()
-    gate = ThresholdGate(threshold=settings.evidence_gate)
-    engine = Engine(retrieval=retrieval, ledger=ledger, gate=gate)
-
     gap = ledger.get(gap_id)
     if not gap:
-        click.secho(f"Error: Gap not found: {gap_id}", fg="red")
-        return
-
+        raise click.ClickException(f"Gap not found: {gap_id}")
     if gap.status != "open":
-        click.secho(f"Error: Gap already answered: {gap_id}", fg="red")
-        return
+        raise click.ClickException(f"Gap already answered: {gap_id}")
+    if not sme_answer.strip():
+        raise click.ClickException("The answer is empty")
 
-    engine.ingest_sme_answer(gap_id, sme_answer, answered_by)
+    build_engine(Settings(), backend, ledger).ingest_sme_answer(gap_id, sme_answer, answered_by)
     updated = ledger.get(gap_id)
-
-    click.secho(f"\n✓ Gap {gap_id} answered and indexed", fg="green", bold=True)
-    click.echo(f"Status: {updated.status if updated else 'unknown'}")
+    if updated and updated.status == "indexed":
+        click.secho(f"\n✓ Gap {gap_id} answered and indexed", fg="green", bold=True)
+    else:
+        click.secho(
+            f"\nGap {gap_id} answered, but this backend cannot be added to from here. "
+            "Put the answer in its own source and sync it",
+            fg="yellow",
+        )
 
 
 @cli.command()
@@ -150,16 +174,15 @@ def answer(gap_id: str, sme_answer: str, backend: str, answered_by: str) -> None
 def calibrate(eval_path: str, output: str, n_bins: int) -> None:
     examples = load_eval_examples(eval_path)
     if not examples:
-        click.secho("Error: No evaluation examples found", fg="red")
-        return
+        raise click.ClickException("No evaluation examples found")
 
     report = compute_calibration_report(
-        examples, n_bins=n_bins, gate_threshold=settings.evidence_gate
+        examples, n_bins=n_bins, gate_threshold=Settings().evidence_gate
     )
 
     out_path = Path(output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    with out_path.open("w") as f:
+    with out_path.open("w", encoding="utf-8") as f:
         json.dump(report.model_dump(mode="json"), f, indent=2)
 
     click.secho("\n=== Calibration Report ===", fg="blue", bold=True)
@@ -185,31 +208,24 @@ def calibrate(eval_path: str, output: str, n_bins: int) -> None:
 
 
 @cli.command()
-@click.argument("eval_path", type=click.Path(exists=True))
-@click.option("--output", default="classifier.joblib", help="Output classifier path")
-def train(eval_path: str, output: str) -> None:
-    examples = load_eval_examples(eval_path)
+@click.option("--output", default=None, help="Where to save it (default: SB_CLASSIFIER_PATH)")
+def train(output: str | None) -> None:
+    """Learns from answers people judged, and from questions that had to go to an expert."""
+    settings = Settings()
+    examples = build_training_examples(_ledger(), OutcomeLog(settings.outcomes_path))
     if not examples:
-        click.secho("Error: No evaluation examples found", fg="red")
-        return
-
-    training_examples = build_training_examples(_ledger())
-    if not training_examples:
-        click.secho("Error: Could not build training examples", fg="red")
-        return
+        raise click.ClickException("Nothing to learn from yet: no judged answers or closed gaps")
 
     classifier = AbstentionClassifier()
-    classifier.fit(training_examples)
+    try:
+        classifier.fit(examples)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
 
-    out_path = Path(output)
-    classifier.save(str(out_path))
-
-    click.secho(
-        f"\n✓ Trained classifier on {len(training_examples)} examples",
-        fg="green",
-        bold=True,
-    )
-    click.echo(f"Saved to {output}")
+    path = output or settings.classifier_path
+    classifier.save(path)
+    click.secho(f"\n✓ Trained classifier on {len(examples)} examples", fg="green", bold=True)
+    click.echo(f"Saved to {path}")
 
 
 if __name__ == "__main__":

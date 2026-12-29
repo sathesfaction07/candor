@@ -1,15 +1,23 @@
 from unittest.mock import MagicMock, patch
 
-from sme_bridge.retrieval import get_retrieval_backend
+import pytest
+
+from sme_bridge.config import Settings
+from sme_bridge.retrieval import SearchUnavailableError, get_retrieval_backend, open_backend
 
 
 @patch("boto3.client")
-def test_bedrock_kb_search_no_kb_id(mock_boto_client, sample_chunks):
+def test_a_missing_knowledge_base_is_an_error_not_an_empty_result(mock_boto_client):
     backend = get_retrieval_backend("bedrock_kb", knowledge_base_id="", region="us-east-1")
-    results = backend.search("test query", top_k=5)
-
-    assert results == []
+    with pytest.raises(SearchUnavailableError, match="SB_BEDROCK_KB_ID"):
+        backend.search("test query", top_k=5)
     mock_boto_client.return_value.retrieve.assert_not_called()
+
+
+@patch("boto3.client")
+def test_the_configured_knowledge_base_reaches_the_backend(mock_boto_client, monkeypatch):
+    monkeypatch.setenv("SB_BEDROCK_KB_ID", "kb-9")
+    assert open_backend(Settings(), "bedrock_kb").kb_id == "kb-9"
 
 
 @patch("boto3.client")
@@ -21,38 +29,32 @@ def test_bedrock_kb_search_with_results(mock_boto_client, sample_chunks):
         "retrievalResults": [
             {
                 "content": {"text": sample_chunks[0].text},
-                "metadata": {"chunk_id": sample_chunks[0].chunk_id},
+                "metadata": {"x-amz-bedrock-kb-document-page-number": 4.0},
+                "location": {"s3Location": {"uri": "s3://bucket/sops/safety.pdf"}},
                 "score": 0.95,
             }
         ]
     }
 
     backend = get_retrieval_backend("bedrock_kb", knowledge_base_id="kb-123", region="us-east-1")
-    backend.index(sample_chunks)
-
     results = backend.search("battery safety", top_k=3)
 
     assert len(results) == 1
-    assert results[0].chunk.chunk_id == sample_chunks[0].chunk_id
+    # Straight from the reply, with nothing indexed in this process first.
+    assert results[0].chunk.text == sample_chunks[0].text
+    assert (results[0].chunk.doc_id, results[0].chunk.page) == ("safety.pdf", 4)
     assert results[0].score == 0.95
 
 
 @patch("boto3.client")
-def test_bedrock_kb_search_handles_exception(mock_boto_client):
-    mock_client = MagicMock()
-    mock_boto_client.return_value = mock_client
-    mock_client.retrieve.side_effect = Exception("API Error")
-
+def test_an_outage_is_not_mistaken_for_finding_nothing(mock_boto_client):
+    mock_boto_client.return_value.retrieve.side_effect = Exception("API Error")
     backend = get_retrieval_backend("bedrock_kb", knowledge_base_id="kb-123", region="us-east-1")
-    results = backend.search("test", top_k=5)
-
-    assert results == []
+    with pytest.raises(SearchUnavailableError, match="API Error"):
+        backend.search("test", top_k=5)
 
 
 @patch("boto3.client")
-def test_bedrock_kb_index_only_caches(mock_boto_client, sample_chunks):
+def test_it_says_it_cannot_index(mock_boto_client, sample_chunks):
     backend = get_retrieval_backend("bedrock_kb", knowledge_base_id="kb-123", region="us-east-1")
-    count = backend.index(sample_chunks)
-
-    assert count == 0
-    assert len(backend._chunk_map) == len(sample_chunks)
+    assert backend.index(sample_chunks) == 0

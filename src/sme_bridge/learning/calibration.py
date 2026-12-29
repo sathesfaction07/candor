@@ -28,7 +28,7 @@ def load_eval_examples(path: str) -> list[EvalExample]:
     p = Path(path)
     if not p.exists():
         return examples
-    with p.open("r") as f:
+    with p.open("r", encoding="utf-8") as f:
         for line in f:
             line = line.strip()
             if not line:
@@ -54,8 +54,7 @@ def compute_calibration_report(
 
     bin_edges = np.linspace(0.0, 1.0, n_bins + 1)
     bin_data = [
-        {"lower": bin_edges[i], "upper": bin_edges[i + 1], "samples": []}
-        for i in range(n_bins)
+        {"lower": bin_edges[i], "upper": bin_edges[i + 1], "samples": []} for i in range(n_bins)
     ]
 
     for ex in examples:

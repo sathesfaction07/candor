@@ -1,6 +1,23 @@
+import os
+import tempfile
+
 import pytest
 
+# The app builds itself when imported, so its files are pointed somewhere empty before that.
+os.environ.update(
+    {
+        f"SB_{name}_PATH": os.path.join(tempfile.mkdtemp(), name.lower())
+        for name in ("INDEX", "LEDGER", "OUTCOMES", "CLASSIFIER", "CALIBRATION")
+    }
+)
+
 from sme_bridge.models import Chunk
+
+
+@pytest.fixture(autouse=True)
+def fresh_files(monkeypatch, tmp_path):
+    for name in ("INDEX", "LEDGER", "OUTCOMES", "CLASSIFIER", "CALIBRATION"):
+        monkeypatch.setenv(f"SB_{name}_PATH", str(tmp_path / name.lower()))
 
 
 @pytest.fixture

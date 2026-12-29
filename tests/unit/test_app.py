@@ -7,6 +7,7 @@ from sme_bridge.core.engine import Engine
 from sme_bridge.core.gate import ThresholdGate
 from sme_bridge.core.ledger import InMemoryLedger
 from sme_bridge.models import Chunk
+from sme_bridge.retrieval import SearchUnavailableError
 from sme_bridge.retrieval.keyword import KeywordBackend
 
 
@@ -42,7 +43,6 @@ def setup_engine(monkeypatch):
 
     monkeypatch.setattr("sme_bridge.app.engine", engine)
     monkeypatch.setattr("sme_bridge.app.ledger", ledger)
-    monkeypatch.setattr("sme_bridge.app.retrieval", backend)
     return engine
 
 
@@ -203,3 +203,41 @@ def test_calibration_endpoint_uncalibrated(client):
     assert "message" in data
     assert "UNCALIBRATED" in data["message"]
     assert "0.90" in data["message"]
+
+
+def _ask(client, query="What are the battery requirements?"):
+    return client.post("/api/query", json={"query": query}).get_json()
+
+
+def test_each_refusal_names_its_own_gap(client, setup_engine, monkeypatch):
+    monkeypatch.setattr("sme_bridge.app.engine.gate", ThresholdGate(threshold=0.99))
+    first, second = _ask(client), _ask(client, "What are the magnet rules?")
+    questions = {g["gap_id"]: g["query"] for g in client.get("/api/gaps").get_json()["gaps"]}
+    assert questions[first["gap_id"]] == "What are the battery requirements?"
+    assert questions[second["gap_id"]] == "What are the magnet rules?"
+
+
+def test_an_answer_can_be_judged(client, setup_engine, monkeypatch):
+    monkeypatch.setattr("sme_bridge.app.engine.gate", ThresholdGate(threshold=0.0))
+    url = f"/api/answers/{_ask(client)['answer_id']}/verdict"
+    assert client.post(url, json={"correct": True}).status_code == 200
+    assert client.post(url, json=[]).status_code == 400
+    assert client.post("/api/answers/nope/verdict", json={"correct": True}).status_code == 404
+
+
+def test_an_expert_token_guards_what_becomes_fact(client, monkeypatch):
+    monkeypatch.setattr("sme_bridge.app.settings.expert_token", "test-token")
+    url = "/api/gaps/nope/answer"
+    assert client.post(url, json={"answer": "x"}).status_code == 401
+    allowed = {"Authorization": "Bearer test-token"}
+    assert client.post(url, json={"answer": "x"}, headers=allowed).status_code == 404
+
+
+def test_an_outage_is_not_filed_as_a_gap(client, setup_engine, monkeypatch):
+    def down(*args, **kwargs):
+        raise SearchUnavailableError("down")
+
+    monkeypatch.setattr("sme_bridge.app.engine.retrieval.search", down)
+    before = len(client.get("/api/gaps").get_json()["gaps"])
+    assert client.post("/api/query", json={"query": "anything"}).status_code == 503
+    assert len(client.get("/api/gaps").get_json()["gaps"]) == before

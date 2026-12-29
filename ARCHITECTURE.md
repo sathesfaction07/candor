@@ -32,14 +32,15 @@ Candor is a question-answering system that knows when to refuse. The defining fl
                      ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │ CONFIDENCE SCORING                                                  │
-│  retrieval_support (TF-IDF) + citation_coverage + ensemble_agreement│
+│  retrieval_support + question_coverage + citation_coverage          │
+│  + ensemble_agreement, whichever were measured                      │
 │  → weighted composite (not a probability)                           │
 └────────────────────┬────────────────────────────────────────────────┘
                      │
                      ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │ GATE DECISION                                                       │
-│  ThresholdGate: raw composite ≥ evidence_gate (0.55) → answer      │
+│  ThresholdGate: raw composite ≥ evidence_gate (0.60) → answer      │
 │  CalibratedGate: calibrated probability ≥ confidence_gate (0.90)   │
 │  → answer | abstain                                                 │
 └────────────────────┬────────────────────────────────────────────────┘
@@ -94,7 +95,7 @@ Candor is a question-answering system that knows when to refuse. The defining fl
 
 ### Retrieval (`retrieval/`)
 Three backends behind a single `RetrievalBackend` ABC:
-- `keyword.py`: local TF-IDF with scikit-learn, zero dependencies, zero cloud
+- `keyword.py`: local TF-IDF with scikit-learn, no cloud, kept in a JSON file
 - `chromadb_backend.py`: local vector search, lazy imports, optional `[vector]` extra
 - `bedrock_kb.py`: AWS-managed vector store via boto3
 
@@ -104,34 +105,37 @@ Three backends behind a single `RetrievalBackend` ABC:
 - `engine.py`: top-level `Engine.answer()` orchestrates the flow
 - `ensemble.py`: queries multiple models, measures agreement via TF-IDF cosine between their answers
 - `citations.py`: finds which sentences in the answer are supported by retrieved text, returns `Citation` list and coverage score
-- `confidence.py`: computes `ConfidenceBreakdown.composite` as a renormalised weighted mean (0.35/0.35/0.30) over measured signals
+- `confidence.py`: computes `ConfidenceBreakdown.composite` as a renormalised weighted mean over the signals that were measured (question coverage weighs most, see ADR 007)
 - `gate.py`: `ThresholdGate` (raw composite) and `CalibratedGate` (fitted probability) decide whether to answer
 - `question.py`: generates a precise question for the SME when abstaining
 - `ledger.py`: writes `KnowledgeGap` records to JSONL (or an extensible backend)
+- `bedrock.py`: asks one Bedrock model one question; used only when `SB_ENSEMBLE` is on
 - `prompts.py`: system and user prompts for the LLM calls
 
 **Key types**:
-- `ConfidenceBreakdown`: three evidence scores (retrieval support, citation coverage, ensemble agreement), a composite, and a `components` dict for auditability. `ensemble_agreement` is `None` when unmeasured (fewer than two models), never 0.0.
+- `ConfidenceBreakdown`: up to four evidence scores (retrieval support, question coverage, citation coverage, ensemble agreement), a composite, and a `components` dict for auditability. `ensemble_agreement` is `None` when unmeasured (fewer than two models), never 0.0. `citation_coverage` is `None` when the answer was copied from a document.
 - `Answer`: text, confidence breakdown, citations, `answered` bool, model versions.
 - `KnowledgeGap`: query, confidence, generated SME question, status (open/answered/indexed), SME answer once provided.
 
 ### Learning (`learning/`)
 - `calibration.py`: computes ECE, Brier score, and implied accuracy at the gate from evaluation examples
 - `classifier.py`: `AbstentionClassifier` fits logistic regression over evidence features to predict correctness probability; `CalibratedGate` wraps it
-- `training_data.py`: converts gap ledger and evaluation data into training examples
+- `outcomes.py`: remembers answers that were given and whether people said they were right
+- `training_data.py`: turns refused questions and judged answers into training examples
 - `sagemaker/finetune.py`: exports datasets to S3, submits SageMaker fine-tune jobs, polls status, versions models with rollback
 - `sagemaker/calibration_job.py`: trains the abstention classifier as a SageMaker job, registers the artefact
 
-**Critical constraint**: the ledger records only negatives (every gap is a refused answer), so the classifier cannot be fitted until accepted-answer feedback is collected. The shipped gate is therefore uncalibrated.
+**Critical constraint**: the ledger records only negatives (every gap is a refused answer), so the classifier cannot be fitted until people have also judged some answers (`outcomes.py`). The shipped gate is therefore uncalibrated.
 
 ### Configuration (`config.py`)
 Two thresholds with distinct meanings:
-- `evidence_gate` (0.55): threshold for the **raw composite** used by `ThresholdGate`. This is not a probability. Retrieval support is a TF-IDF cosine around 0.5-0.7 even for strong matches, so a 0.90 threshold here would abstain on everything.
+- `evidence_gate` (0.60): threshold for the **raw composite** used by `ThresholdGate`. This is not a probability. Retrieval support is a TF-IDF cosine around 0.3-0.5 even for strong matches, so a 0.90 threshold here would abstain on everything.
 - `confidence_gate` (0.90): threshold for the **calibrated probability** produced by `CalibratedGate`. This can honestly mean "90% of allowed answers are correct" after calibration.
 
 ### Application Layer
-- `app.py`: FastAPI server for HTTP queries
-- `cli.py`: command-line interface for ingestion, queries, and SME answer ingestion
+- `assemble.py`: builds an engine from the settings; the CLI and the API both use it
+- `app.py`: Flask server for HTTP queries, expert answers and verdicts
+- `cli.py`: command-line interface for ingestion, queries, SME answers, feedback on answers, calibration and training
 
 ## Design Decisions
 

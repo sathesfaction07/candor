@@ -19,14 +19,16 @@ class AbstentionClassifier:
 
     def _extract_features(self, breakdown: ConfidenceBreakdown) -> np.ndarray:
         retrieval = breakdown.retrieval_support
-        citation = breakdown.citation_coverage
-        agreement = (
-            breakdown.ensemble_agreement
-            if breakdown.ensemble_agreement is not None
-            else 0.0
-        )
-        agreement_measured = 1.0 if breakdown.ensemble_agreement is not None else 0.0
-        return np.array([[retrieval, citation, agreement, agreement_measured]])
+        features = [retrieval]
+        # Each signal that can be missing gets a second feature saying whether it was measured,
+        # so "not measured" is never read as a score of zero.
+        for score in (
+            breakdown.citation_coverage,
+            breakdown.ensemble_agreement,
+            breakdown.question_coverage,
+        ):
+            features += [score or 0.0, 1.0 if score is not None else 0.0]
+        return np.array([features])
 
     def fit(self, examples: list[tuple[ConfidenceBreakdown, bool]]) -> None:
         if not examples:
@@ -107,18 +109,14 @@ class CalibratedGate(Gate):
         if proba >= self.threshold:
             return GateDecision(
                 should_answer=True,
-                reason=(
-                    f"Calibrated probability {proba:.2f} meets threshold {self.threshold:.2f}"
-                ),
+                reason=(f"Calibrated probability {proba:.2f} meets threshold {self.threshold:.2f}"),
                 probability=proba,
                 calibrated=True,
             )
 
         return GateDecision(
             should_answer=False,
-            reason=(
-                f"Calibrated probability {proba:.2f} below threshold {self.threshold:.2f}"
-            ),
+            reason=(f"Calibrated probability {proba:.2f} below threshold {self.threshold:.2f}"),
             probability=proba,
             calibrated=True,
         )

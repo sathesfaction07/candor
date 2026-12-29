@@ -16,24 +16,37 @@ class ChromaDBBackend(RetrievalBackend):
 
         self.embedding_fn = SentenceTransformerEmbeddingFunction(model_name=embedding_model)
         self.client = chromadb.PersistentClient(path=persist_dir)
+        # Cosine, so that 1 - distance is a similarity. Chroma's default is squared L2.
         self.collection = self.client.get_or_create_collection(
-            name="sme_bridge_chunks", embedding_function=self.embedding_fn
+            name="sme_bridge_chunks_cosine",
+            embedding_function=self.embedding_fn,
+            metadata={"hnsw:space": "cosine"},
         )
-        self._chunk_map: dict[str, Chunk] = {}
 
     def search(self, query: str, top_k: int = 5) -> list[RetrievedChunk]:
         if self.collection.count() == 0:
             return []
 
-        results = self.collection.query(query_texts=[query], n_results=top_k)
-
+        results = self.collection.query(
+            query_texts=[query], n_results=min(top_k, self.collection.count())
+        )
+        # Built from what Chroma stored, not from memory, so it works after a restart.
         retrieved = []
-        for i, chunk_id in enumerate(results["ids"][0]):
-            chunk = self._chunk_map.get(chunk_id)
-            if chunk:
-                distance = results["distances"][0][i] if results.get("distances") else 0
-                score = 1.0 - distance
-                retrieved.append(RetrievedChunk(chunk=chunk, score=score))
+        for chunk_id, text, meta, distance in zip(
+            results["ids"][0],
+            results["documents"][0],
+            results["metadatas"][0],
+            results["distances"][0],
+            strict=True,
+        ):
+            chunk = Chunk(
+                chunk_id=chunk_id,
+                doc_id=meta["doc_id"],
+                text=text,
+                page=meta.get("page") or None,
+                metadata={"source": meta["source"]} if meta.get("source") else {},
+            )
+            retrieved.append(RetrievedChunk(chunk=chunk, score=max(0.0, 1.0 - distance)))
 
         return retrieved
 
@@ -41,13 +54,14 @@ class ChromaDBBackend(RetrievalBackend):
         if not chunks:
             return 0
 
-        ids = [c.chunk_id for c in chunks]
-        texts = [c.text for c in chunks]
-        metadatas = [{"doc_id": c.doc_id, "page": c.page or 0} for c in chunks]
-
-        self.collection.upsert(ids=ids, documents=texts, metadatas=metadatas)
-        for chunk in chunks:
-            self._chunk_map[chunk.chunk_id] = chunk
-
+        self.collection.delete(where={"doc_id": {"$in": sorted({c.doc_id for c in chunks})}})
+        self.collection.upsert(
+            ids=[c.chunk_id for c in chunks],
+            documents=[c.text for c in chunks],
+            metadatas=[
+                {"doc_id": c.doc_id, "page": c.page or 0, "source": c.metadata.get("source", "")}
+                for c in chunks
+            ],
+        )
         logger.info(f"Indexed {len(chunks)} chunks in ChromaDB")
         return len(chunks)

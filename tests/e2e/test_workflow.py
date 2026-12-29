@@ -57,9 +57,9 @@ def test_full_abstain_to_answer_workflow():
 
         answer2 = engine.answer(query, top_k=5)
 
-        assert (
-            answer2.confidence.composite > answer1.confidence.composite
-        ), "Confidence should improve after SME input"
+        assert answer2.confidence.composite > answer1.confidence.composite, (
+            "Confidence should improve after SME input"
+        )
 
         # answer2 still abstains under this deliberately strict 0.85 gate, and that is the
         # point: a raw evidence composite is not a probability, so 0.85 on that scale is not
@@ -72,10 +72,10 @@ def test_full_abstain_to_answer_workflow():
         )
         answer3 = permissive.answer(query, top_k=5)
         assert answer3.answered is True
-        assert (
-            "kG" in answer3.text or "kilogauss" in answer3.text or "50" in answer3.text
-        ), "the answer must now draw on the SME-provided specification"
+        assert "kG" in answer3.text or "kilogauss" in answer3.text or "50" in answer3.text, (
+            "the answer must now draw on the SME-provided specification"
+        )
 
-        related = permissive.answer("What minimum dimension applies to magnet restrictions?")
+        related = permissive.answer("What flux index is prohibited for magnets in toys?")
         assert related.answered is True
-        assert "3.17" in related.text or "mm" in related.text
+        assert "50 kG" in related.text

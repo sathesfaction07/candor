@@ -28,7 +28,7 @@ class EnsembleClient:
         self.timeout = timeout
 
     def query(self, system: str, user: str) -> tuple[list[str], float | None]:
-        answers: list[str] = []
+        found: dict[str, str] = {}
         executor = ThreadPoolExecutor(max_workers=len(self.models))
         try:
             futures = {
@@ -41,7 +41,7 @@ class EnsembleClient:
                     try:
                         answer = future.result()
                         if answer:
-                            answers.append(answer)
+                            found[model_id] = answer
                     except Exception as exc:
                         logger.error(f"Model {model_id} failed: {exc}")
             except TimeoutError:
@@ -55,6 +55,9 @@ class EnsembleClient:
             # on the way out.
             executor.shutdown(wait=False, cancel_futures=True)
 
+        # In the order the models are listed, so the same question gets the same answer back
+        # rather than whichever model happened to reply first.
+        answers = [found[m] for m in self.models if m in found]
         if len(answers) < 2:
             logger.warning(
                 f"Ensemble degraded: {len(answers)} of {len(self.models)} models answered, "
@@ -76,8 +79,6 @@ class EnsembleClient:
             return 0.0
         similarities = cosine_similarity(tfidf)
         pairs = [
-            similarities[i, j]
-            for i in range(len(answers))
-            for j in range(i + 1, len(answers))
+            similarities[i, j] for i in range(len(answers)) for j in range(i + 1, len(answers))
         ]
         return float(sum(pairs) / len(pairs)) if pairs else 0.0

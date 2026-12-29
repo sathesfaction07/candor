@@ -97,7 +97,7 @@ def test_empty_ledger():
     assert len(examples) == 0
 
 
-def test_indexed_gap_not_included():
+def test_a_gap_still_counts_once_its_answer_is_indexed():
     ledger = InMemoryLedger()
 
     gap = KnowledgeGap(
@@ -123,4 +123,4 @@ def test_indexed_gap_not_included():
 
     examples = build_training_examples(ledger)
 
-    assert len(examples) == 0
+    assert [right for _, right in examples] == [False]

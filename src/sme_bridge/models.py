@@ -22,14 +22,29 @@ class ConfidenceBreakdown(BaseModel):
     # ensemble_agreement is None when it could not be MEASURED (fewer than two models
     # answered). Storing 0.0 in that case would claim the models disagreed, which is a
     # different and much stronger statement than "we do not know".
+    # citation_coverage is None when the answer was copied out of the documents: the text
+    # supports itself, so the figure would always be 1.0 and mean nothing.
     retrieval_support: float
     ensemble_agreement: float | None
-    citation_coverage: float
+    citation_coverage: float | None
+    # How much of what the QUESTION asks about appears in the best source, rare words
+    # counting most. None only in breakdowns recorded before it was measured.
+    question_coverage: float | None = None
     composite: float
     # composite is a raw evidence score, NOT a probability. It only becomes a probability
     # once mapped through a fitted calibrator, at which point calibrated is set True.
     calibrated: bool = False
     components: dict = Field(default_factory=dict)
+
+    def measured(self) -> dict[str, float]:
+        """The evidence that was measured. Anything that is None was not."""
+        names = (
+            "retrieval_support",
+            "question_coverage",
+            "citation_coverage",
+            "ensemble_agreement",
+        )
+        return {n: v for n in names if (v := getattr(self, n)) is not None}
 
 
 class Citation(BaseModel):
@@ -45,6 +60,8 @@ class Answer(BaseModel):
     citations: list[Citation]
     answered: bool
     model_versions: dict = Field(default_factory=dict)
+    # The recorded gap, when the question was not answered.
+    gap_id: str | None = None
 
 
 class KnowledgeGap(BaseModel):

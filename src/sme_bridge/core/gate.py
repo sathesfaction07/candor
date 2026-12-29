@@ -35,15 +35,10 @@ class ThresholdGate(Gate):
         if confidence.composite >= self.threshold:
             return GateDecision(should_answer=True, reason="Confidence meets threshold")
 
-        # A None agreement means it was never measured, so it must not be eligible to be
-        # named the weakest component. Availability is derived from the data rather than
-        # assumed, so a breakdown built by hand in a test behaves the same as a real one.
-        scores = {
-            "retrieval_support": confidence.retrieval_support,
-            "citation_coverage": confidence.citation_coverage,
-        }
-        if confidence.ensemble_agreement is not None:
-            scores["ensemble_agreement"] = confidence.ensemble_agreement
+        # None means never measured, so it must not be eligible to be named the weakest
+        # component. Availability is derived from the data rather than assumed, so a
+        # breakdown built by hand in a test behaves the same as a real one.
+        scores = confidence.measured()
         weakest, weakest_score = min(scores.items(), key=lambda kv: kv[1])
 
         reason = (
