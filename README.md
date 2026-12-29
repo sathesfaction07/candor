@@ -10,6 +10,41 @@ Candor answers questions from procedural and policy documents. The defining feat
 
 This is not a safety disclaimer layered over an answering system. Abstention is the architecture. Every answer carries a `ConfidenceBreakdown` with three measured evidence scores (retrieval support, citation coverage, ensemble agreement), a composite, and an auditability dict. A gate compares the composite against a threshold and decides whether to answer or abstain. The threshold and the composite are both inspectable and tunable.
 
+## See it work
+
+A question the documents answer, one they don't, and the same one after an expert has helped.
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/demo/demo-dark-narrow.svg">
+  <source media="(max-width: 600px)" srcset="docs/demo/demo-light-narrow.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/demo/demo-dark-wide.svg">
+  <img src="docs/demo/demo-light-wide.svg" width="860" alt="Candor demo: an assistant that says “I don’t know” instead of guessing. The same scenes are written out below.">
+</picture>
+
+<details>
+<summary>Read the demo as text</summary>
+
+**1. The answer is there.** Someone asks: What must battery toys do about battery compartments?
+
+- *In the documents:* “Battery compartments must be secure (screw-secured or require tools to open…)”.
+- *With Candor:* Asks two AIs. They agree. Finds the words in the documents. “Battery compartments must be secure: screw-secured, or needing tools to open.” **✓ Answered, with its source.**
+
+**2. The answer isn’t there.** Someone asks: Which lab do we send toy drones to?
+
+- *In the documents:* Nothing about which lab.
+- *With Candor:* Asks two AIs. Each guesses differently. “Not answered: the evidence was too weak to rely on”. **✓ Writes a question for an expert instead.**
+
+**3. The expert replies, once.** Someone asks again: Which lab do we send toy drones to?
+
+- *In the documents:* The expert’s reply is now on file.
+- *With Candor:* “Toy drones go to the Pune lab. Book a slot two weeks ahead.” **✓ Nobody has to ask the expert twice.**
+
+It would rather ask than guess. The documents, the scoring and the refusal are real. The AIs’ replies and the expert’s were written for this demo.
+
+The documents, search, scores and refusal are the real program: [run it yourself](docs/demo/run.py). The AIs are paid services, so their replies were written for the demo, and so was the expert's. Comparing two AIs is what catches the guess: without them, Candor has less to go on and may answer when it shouldn't.
+
+</details>
+
 ## What This Demonstrates
 
 Four engineering positions, each enforced by a test rather than asserted in prose:
