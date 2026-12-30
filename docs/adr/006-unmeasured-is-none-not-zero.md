@@ -10,7 +10,7 @@ Accepted
 
 Storing `0.0` in this case is a lie: zero means the models disagreed completely (cosine similarity of zero). Storing `None` is honest: the measurement was not taken.
 
-The original implementation used `0.0` as the default. This masked two latent crashes in question generation, which had been written to assume agreement was always a float and called `.format()` on it. When the field became `None`, both crashes surfaced immediately and were fixed.
+A default of `0.0` also hides mistakes. Code that assumes agreement is always a number keeps running and shows a false score. With `None`, the same code fails at once. Question generation had two such places, which formatted the score without checking it. Both are now guarded.
 
 ## Decision
 
