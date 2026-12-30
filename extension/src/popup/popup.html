@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Candor</title>
+<style>
+:root { color-scheme: light dark; --bg: #f6f5f1; --card: #fff; --ink: #1d2433; --soft: #5a6275; --line: #d9d8d2; --go: #0b6b57; --go-ink: #fff; --bad: #a8321f; --ask: #8a5a00; }
+@media (prefers-color-scheme: dark) { :root { --bg: #14171d; --card: #1d222b; --ink: #e9ebf0; --soft: #a5adbd; --line: #343b48; --go: #4fd1b0; --go-ink: #0d1f1a; --bad: #ff9c8a; --ask: #f0bd62; } }
+[hidden] { display: none !important; }
+* { box-sizing: border-box; margin: 0; }
+body { width: 400px; padding: 18px; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; }
+h1 { font-size: 17px; }
+h2 { font-size: 14px; }
+label { display: block; font-size: 13px; margin: 10px 0 4px; }
+select, textarea { width: 100%; padding: 9px; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+textarea { min-height: 62px; resize: vertical; }
+button { padding: 8px 14px; font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+button.main { width: 100%; margin-top: 10px; font-weight: 600; color: var(--go-ink); background: var(--go); border: 0; }
+button:disabled { opacity: .5; }
+:focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+.card { margin-top: 12px; padding: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+.card.asks { border-left: 4px solid var(--ask); }
+.card.answers { border-left: 4px solid var(--go); }
+.words { white-space: pre-wrap; margin: 4px 0; }
+.soft { font-size: 13px; color: var(--soft); }
+.row { display: flex; gap: 8px; margin-top: 10px; }
+.error { margin-top: 12px; color: var(--bad); }
+.question { padding: 8px 0; border-top: 1px solid var(--line); }
+</style>
+</head>
+<body>
+    <h1>Candor</h1>
+    <form id="ask">
+        <div id="region-box" hidden>
+            <label for="region">Whose rules</label>
+            <select id="region"></select>
+        </div>
+        <label for="query">Your question</label>
+        <textarea id="query" maxlength="2000" autofocus placeholder="How old can a test report be?"></textarea>
+        <button class="main" id="submit">Ask</button>
+    </form>
+    <p class="error" id="error" role="alert" hidden></p>
+    <div id="result" aria-live="polite" hidden>
+        <div class="card" id="card">
+            <h2 id="verdict"></h2>
+            <p class="soft" id="closest-label">The closest passage on file. It may not answer you:</p>
+            <p class="words" id="words"></p>
+            <p class="soft" id="source"></p>
+            <div class="row">
+                <button id="not-helpful">This didn't help</button>
+                <button id="found-it">That's what I needed</button>
+            </div>
+        </div>
+        <div id="note-box" hidden>
+            <label for="note">What was wrong or missing? (optional)</label>
+            <textarea id="note" maxlength="2000"></textarea>
+            <button class="main" id="send-note">Ask the expert</button>
+        </div>
+    </div>
+    <p class="soft" id="thanks" role="status"></p>
+    <section class="card" id="waiting" hidden>
+        <h2>Your questions to the expert</h2>
+        <div id="questions"></div>
+    </section>
+    <script src="popup.js"></script>
+</body>
+</html>

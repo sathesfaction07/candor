@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Candor: questions for the expert</title>
+<style>
+:root { color-scheme: light dark; --bg: #f6f5f1; --card: #fff; --ink: #1d2433; --soft: #5a6275; --line: #d9d8d2; --go: #0b6b57; --go-ink: #fff; --bad: #a8321f; }
+@media (prefers-color-scheme: dark) { :root { --bg: #14171d; --card: #1d222b; --ink: #e9ebf0; --soft: #a5adbd; --line: #343b48; --go: #4fd1b0; --go-ink: #0d1f1a; --bad: #ff9c8a; } }
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 760px; padding: 32px 20px; background: var(--bg); color: var(--ink); font: 16px/1.55 system-ui, sans-serif; }
+h1 { font-size: 24px; margin: 0; }
+.lead { color: var(--soft); margin: 4px 0 24px; }
+article { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+h2 { font-size: 18px; margin: 0; }
+.about { color: var(--soft); font-size: 14px; margin: 2px 0 12px; }
+summary { cursor: pointer; font-size: 14px; }
+pre { white-space: pre-wrap; font: 14px/1.5 system-ui, sans-serif; color: var(--soft); }
+label { display: block; font-size: 14px; margin: 12px 0 4px; }
+textarea, input { width: 100%; padding: 10px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+textarea { min-height: 84px; }
+button { margin-top: 12px; padding: 10px 18px; font: inherit; font-weight: 600; color: var(--go-ink); background: var(--go); border: 0; border-radius: 8px; cursor: pointer; }
+button:disabled { opacity: .5; }
+:focus-visible { outline: 3px solid var(--go); outline-offset: 2px; }
+.status { font-size: 14px; margin: 8px 0 0; }
+.status.bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<h1>Questions for you</h1>
+<p class="lead" id="lead" role="status">Looking…</p>
+<div id="token-box" hidden>
+    <label for="token">Expert token (it is kept until you close this tab)</label>
+    <input id="token" type="password" autocomplete="off">
+</div>
+<label for="name">Your name, kept with each answer</label>
+<input id="name" autocomplete="name">
+<p></p>
+<main id="gaps"></main>
+<template id="gap">
+    <article>
+        <h2></h2>
+        <p class="about"></p>
+        <details><summary>Why it wasn't answered</summary><pre></pre></details>
+        <form>
+            <label>Your answer. Everyone who asks this next gets it, word for word.</label>
+            <textarea required></textarea>
+            <button>Save the answer</button>
+            <p class="status" role="status"></p>
+        </form>
+    </article>
+</template>
+<script>
+const $ = (id) => document.getElementById(id);
+$("name").value = localStorage.getItem("name") ?? "";
+$("token").value = sessionStorage.getItem("token") ?? "";
+
+async function load() {
+    try {
+        const { gaps } = await (await fetch("/api/gaps")).json();
+        $("gaps").replaceChildren(...gaps.map(card));
+        count();
+    } catch {
+        $("lead").textContent = "The service isn't running. Start it with: candor serve";
+    }
+}
+
+function count() {
+    const open = document.querySelectorAll("article:not([data-done])").length;
+    $("lead").textContent = open
+        ? `${open} ${open === 1 ? "question" : "questions"} that the documents don't answer.`
+        : "Nothing is waiting for you.";
+}
+
+function card(gap) {
+    const box = $("gap").content.cloneNode(true).querySelector("article");
+    const field = box.querySelector("textarea");
+    const status = box.querySelector(".status");
+    const button = box.querySelector("button");
+    // Only ever as text: what people typed must not run as code on this page.
+    box.querySelector("h2").textContent = gap.query;
+    const about = [new Date(gap.asked_at).toLocaleString(), gap.region && `Region: ${gap.region}`, gap.asked > 1 && `Asked ${gap.asked} times`];
+    box.querySelector(".about").textContent = about.filter(Boolean).join(" · ");
+    box.querySelector("pre").textContent = gap.sme_question;
+    field.id = `answer-${gap.gap_id}`;
+    box.querySelector("label").htmlFor = field.id;
+    box.querySelector("form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        button.disabled = true;
+        localStorage.setItem("name", $("name").value);
+        sessionStorage.setItem("token", $("token").value);
+        const said = await save(gap.gap_id, field.value);
+        status.textContent = said.text;
+        status.classList.toggle("bad", !said.saved);
+        button.disabled = said.saved;
+        field.readOnly = said.saved;
+        if (said.saved) { box.dataset.done = "yes"; count(); }
+    });
+    return box;
+}
+
+async function save(id, answer) {
+    let resp;
+    try {
+        resp = await fetch(`/api/gaps/${encodeURIComponent(id)}/answer`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${$("token").value}` },
+            body: JSON.stringify({ answer, answered_by: $("name").value.trim() || "sme" }),
+        });
+    } catch {
+        return { saved: false, text: "Not saved: the service isn't running." };
+    }
+    const data = await resp.json().catch(() => ({}));
+    if (resp.status === 401) $("token-box").hidden = false;
+    if (!resp.ok) return { saved: false, text: `Not saved: ${data.error ?? resp.status}` };
+    return { saved: true, text: data.indexed ? "Saved. The next person who asks gets this answer." : "Saved, but this search can't be added to from here. Put the answer in its own source." };
+}
+
+load();
+</script>
+</body>
+</html>

@@ -17,18 +17,22 @@ The senior colleagues are the bottleneck, and their answers never make it back i
 | Observed | What it meant |
 |:--|:--|
 | A wrong answer about a procedure costs more than no answer | The assistant has to be allowed to refuse, and refusing must be the designed path, not an error |
-| An earlier internal attempt scored its own confidence from response length and formatting | Confidence has to come from evidence (retrieval support, how much of the question is covered, citation coverage, agreement between models), and the breakdown has to be visible to a reviewer |
+| A first attempt scored its own confidence from response length and formatting | Confidence has to come from evidence (retrieval support, how much of the question is covered, citation coverage, agreement between models), and the breakdown has to be visible to a reviewer |
 | The real knowledge is in experts' heads, not the documents | Every refusal should become a precise question for an expert, and the expert's answer should make the next identical question succeed |
 | The customer will ask "how accurate is it?" | A threshold on an evidence score is not a probability. Claiming "90% confident" requires calibration on labelled outcomes, which do not exist on day one |
+| Staff ask in the middle of a case, with ten tabs open | The answer has to come to the browser they are in, not live in another tool |
+| Rules differ by country, and files have the same names | The region is part of every question, and is never guessed |
 
-**What was deliberately not built:** a polished chat UI. The CLI and a small API carry the loop;
-the customer's existing chat tool is where a UI belongs, as an integration.
+**What was deliberately not built:** a chat window. People here want one rule, not a conversation. A
+small browser window asks, and one plain page is all the expert needs.
 
 ## What was delivered
 
 - Ingestion of PDF (with page numbers), text and markdown, sentence-aware chunking.
 - Three retrieval backends behind one interface: local keyword search with no dependencies,
   ChromaDB, and a managed knowledge base.
+- A browser extension for staff and a page for the expert, both on the same small service.
+- Regions, follow-up questions, and the closest passage shown with every refusal.
 - A confidence breakdown on every answer, with "not measured" modelled as `None` rather than 0.
 - An abstention gate, an expert-question generator, a knowledge-gap ledger, and the loop that
   folds an expert's answer back into the index.
@@ -43,7 +47,9 @@ the customer's existing chat tool is where a UI belongs, as an integration.
 | The loop closes: abstain, ask the expert, answer next time | End-to-end test of the whole path | `pytest tests/e2e/test_workflow.py` |
 | Unmeasured agreement is never treated as disagreement | Test asserts it scores strictly higher than measured disagreement | `pytest tests/unit/test_confidence.py` |
 | A probability-style threshold on a raw score would refuse almost everything | The end-to-end test shows a strict gate still refusing after the expert's answer, and the shipped evidence gate answering | `pytest tests/e2e/test_workflow.py` |
-| It stays quiet when the documents do not answer | 16 questions kept back from tuning: 7 of 8 answered correctly, 8 of 8 refused correctly, on two sample documents | `pytest tests/unit/test_evals.py` |
+| It stays quiet when the documents do not answer | 40 questions kept back from tuning: all 16 without an answer were refused, and no answer came from a wrong rule. It answered 7 of 8 careful questions, but only 5 of 16 in the words staff use; for 8 more it showed the right rule and said it wasn't sure | `pytest tests/unit/test_evals.py` |
+| One country's rule is never used for another | Tests with two rulebooks of the same name | `pytest tests/unit/test_browser_window.py` |
+| The person who asked learns what the expert said | Test of the extension's own scripts | `cd extension && npm test` |
 | The classifier refuses to train on refusals alone | A ledger of gaps is one class; fitting raises and says both classes are needed | `pytest tests/unit/test_cli.py` |
 
 The whole suite runs with no cloud credentials: `pytest`.
@@ -54,6 +60,10 @@ The whole suite runs with no cloud credentials: `pytest`.
 of phase 1 below, not a footnote: build a set of real questions with expert-approved answers, then
 report accuracy among the questions answered and the rate of abstention, and pick the threshold
 from that trade-off together with the customer.
+
+**The words staff really use are the weak point**, as the 5 of 16 shows. Two remedies are ready to be
+measured in phase 1: the "Also asked as" lines, filled from the real questions, and the search by
+meaning.
 
 ## Rollout plan
 

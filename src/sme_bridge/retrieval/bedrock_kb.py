@@ -14,17 +14,20 @@ class BedrockKBBackend(RetrievalBackend):
         self.kb_id = knowledge_base_id
         self.client = boto3.client("bedrock-agent-runtime", region_name=region)
 
-    def search(self, query: str, top_k: int = 5) -> list[RetrievedChunk]:
+    def search(self, query: str, top_k: int = 5, region: str | None = None) -> list[RetrievedChunk]:
         # An outage must not look like "nothing found": that would be filed as a gap in the
         # documents, and an expert would be asked something the documents already answer.
         if not self.kb_id:
             raise SearchUnavailableError("No knowledge base ID configured (SB_BEDROCK_KB_ID)")
 
+        how: dict = {"numberOfResults": top_k}
+        if region:  # every document needs a "region" in its metadata then
+            how["filter"] = {"equals": {"key": "region", "value": region}}
         try:
             response = self.client.retrieve(
                 knowledgeBaseId=self.kb_id,
                 retrievalQuery={"text": query},
-                retrievalConfiguration={"vectorSearchConfiguration": {"numberOfResults": top_k}},
+                retrievalConfiguration={"vectorSearchConfiguration": how},
             )
         except Exception as e:
             raise SearchUnavailableError(f"Bedrock KB retrieval failed: {e}") from e

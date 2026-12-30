@@ -5,7 +5,7 @@ from pathlib import Path
 
 import click
 
-from sme_bridge.assemble import build_engine
+from sme_bridge.assemble import build_engine, pick_region
 from sme_bridge.config import Settings
 from sme_bridge.core.ledger import get_ledger
 from sme_bridge.ingest import READERS, get_reader
@@ -40,7 +40,8 @@ def cli() -> None:
 @cli.command()
 @click.argument("path", type=click.Path(exists=True))
 @click.option("--backend", default=None, help="Retrieval backend (default: SB_RETRIEVAL_BACKEND)")
-def ingest(path: str, backend: str | None) -> None:
+@click.option("--region", default=None, help="These documents count in this region only, e.g. US")
+def ingest(path: str, backend: str | None, region: str | None) -> None:
     doc_path = Path(path)
     files = [doc_path]
     if doc_path.is_dir():
@@ -55,6 +56,8 @@ def ingest(path: str, backend: str | None) -> None:
         click.secho(f"Skipped {skipped.name}: not a supported type", fg="yellow")
 
     chunks = [chunk for f in readable for chunk in get_reader(f).read(f)]
+    for chunk in chunks if region else []:
+        chunk.metadata["region"] = region.strip().upper()
     count = open_backend(Settings(), backend).index(chunks)
     if chunks and not count:
         raise click.ClickException("This backend cannot be filled from here. Sync its own source")
@@ -66,10 +69,19 @@ def ingest(path: str, backend: str | None) -> None:
 @click.argument("query")
 @click.option("--backend", default=None, help="Retrieval backend (default: SB_RETRIEVAL_BACKEND)")
 @click.option("--top-k", default=5, help="Number of results to retrieve")
-def ask(query: str, backend: str | None, top_k: int) -> None:
+@click.option("--region", default=None, help="Whose rules, if there are several")
+@click.option("--before", default=None, help="The question before this one, for a follow-up")
+def ask(
+    query: str, backend: str | None, top_k: int, region: str | None, before: str | None
+) -> None:
     settings = Settings()
     try:
-        answer = build_engine(settings, backend).answer(query, top_k=top_k)
+        engine = build_engine(settings, backend)
+        try:
+            region = pick_region(region, settings.regions or engine.retrieval.regions())
+        except ValueError as e:
+            raise click.ClickException(f"{e} Use --region") from None
+        answer = engine.answer(query, top_k=top_k, region=region, before=before)
     except SearchUnavailableError as e:
         raise click.ClickException(str(e)) from e
 
@@ -100,6 +112,7 @@ def ask(query: str, backend: str | None, top_k: int) -> None:
                 query=query,
                 text=answer.text,
                 confidence=answer.confidence,
+                region=region,
             )
         )
         click.echo(f"\nWas this right? candor feedback {answer_id} right|wrong")
@@ -107,7 +120,23 @@ def ask(query: str, backend: str | None, top_k: int) -> None:
         click.secho("\n=== ABSTAINED ===", fg="yellow", bold=True)
         click.echo("The system lacks confidence to answer. Generated SME question:\n")
         click.echo(answer.text)
+        if answer.closest:
+            click.secho("\n=== Closest passage (not an answer) ===", fg="cyan")
+            where = answer.closest.section or answer.closest.doc_id
+            click.echo(f'[{where}] "{answer.closest.quoted_span}"')
         click.echo(f"\nGap ID: {answer.gap_id}")
+
+
+@cli.command()
+@click.option("--port", default=8000, show_default=True)
+def serve(port: int) -> None:
+    """Starts the service for the browser window, and a page for the expert."""
+    from sme_bridge.app import app
+
+    # Only this computer, and only under its own name: a website can't pose as this service.
+    app.config["TRUSTED_HOSTS"] = ["127.0.0.1", "localhost"]
+    click.echo(f"The expert's page: http://127.0.0.1:{port}/expert   Stop with Ctrl+C")
+    app.run(host="127.0.0.1", port=port, threaded=True)
 
 
 @cli.command()

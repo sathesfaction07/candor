@@ -18,6 +18,7 @@ class Outcome(BaseModel):
     query: str
     text: str
     confidence: ConfidenceBreakdown
+    region: str | None = None
     correct: bool | None = None
     judged_by: str | None = None
 
@@ -48,6 +49,9 @@ class OutcomeLog:
         judged = outcome.model_copy(update={"correct": correct, "judged_by": by})
         self.record(judged)
         return judged
+
+    def get(self, answer_id: str) -> Outcome | None:
+        return self._outcomes.get(answer_id)
 
     def judged(self) -> list[Outcome]:
         return [o for o in self._outcomes.values() if o.correct is not None]

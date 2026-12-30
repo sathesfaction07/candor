@@ -7,14 +7,14 @@ Candor is a question-answering system that knows when to refuse. The defining fl
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
 │ INGESTION                                                           │
-│  documents → chunking → index                                       │
+│  documents → chunking → index, each piece with its region           │
 │  (PDF/text/markdown with page preservation, sentence-aware overlap) │
 └────────────────────┬────────────────────────────────────────────────┘
                      │
                      ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │ QUERY                                                               │
-│  user question → retrieval (keyword/chromadb/bedrock) → top_k      │
+│  question, region, question before it → retrieval → top_k          │
 └────────────────────┬────────────────────────────────────────────────┘
                      │
                      ▼
@@ -40,7 +40,7 @@ Candor is a question-answering system that knows when to refuse. The defining fl
                      ▼
 ┌─────────────────────────────────────────────────────────────────────┐
 │ GATE DECISION                                                       │
-│  ThresholdGate: raw composite ≥ evidence_gate (0.60) → answer      │
+│  ThresholdGate: raw composite ≥ evidence_gate (0.55) → answer      │
 │  CalibratedGate: calibrated probability ≥ confidence_gate (0.90)   │
 │  → answer | abstain                                                 │
 └────────────────────┬────────────────────────────────────────────────┘
@@ -87,7 +87,7 @@ Candor is a question-answering system that knows when to refuse. The defining fl
 ## Module Ownership
 
 ### Ingestion (`ingest/`)
-- `chunking.py`: splits documents into overlapping sentence-aware chunks
+- `chunking.py`: splits documents at their headings, then into overlapping sentence-aware chunks. Each chunk keeps its headings, and two rules never share one
 - `pdf.py`: extracts text from PDF with page number preservation (PyMuPDF)
 - `text.py`: loads plain text and markdown
 
@@ -108,14 +108,14 @@ Three backends behind a single `RetrievalBackend` ABC:
 - `confidence.py`: computes `ConfidenceBreakdown.composite` as a renormalised weighted mean over the signals that were measured (question coverage weighs most, see ADR 007)
 - `gate.py`: `ThresholdGate` (raw composite) and `CalibratedGate` (fitted probability) decide whether to answer
 - `question.py`: generates a precise question for the SME when abstaining
-- `ledger.py`: writes `KnowledgeGap` records to JSONL (or an extensible backend)
+- `ledger.py`: keeps the open questions. The same question is kept once, with how often it was asked. It writes `KnowledgeGap` records to JSONL (or an extensible backend)
 - `bedrock.py`: asks one Bedrock model one question; used only when `SB_ENSEMBLE` is on
 - `prompts.py`: system and user prompts for the LLM calls
 
 **Key types**:
 - `ConfidenceBreakdown`: up to four evidence scores (retrieval support, question coverage, citation coverage, ensemble agreement), a composite, and a `components` dict for auditability. `ensemble_agreement` is `None` when unmeasured (fewer than two models), never 0.0. `citation_coverage` is `None` when the answer was copied from a document.
 - `Answer`: text, confidence breakdown, citations, `answered` bool, model versions.
-- `KnowledgeGap`: query, confidence, generated SME question, status (open/answered/indexed), SME answer once provided.
+- `KnowledgeGap`: query, confidence, generated SME question, region, how many people wait for it, status (open/answered/indexed/withdrawn), SME answer once provided.
 
 ### Learning (`learning/`)
 - `calibration.py`: computes ECE, Brier score, and implied accuracy at the gate from evaluation examples
@@ -129,13 +129,25 @@ Three backends behind a single `RetrievalBackend` ABC:
 
 ### Configuration (`config.py`)
 Two thresholds with distinct meanings:
-- `evidence_gate` (0.60): threshold for the **raw composite** used by `ThresholdGate`. This is not a probability. Retrieval support is a TF-IDF cosine around 0.3-0.5 even for strong matches, so a 0.90 threshold here would abstain on everything.
+- `evidence_gate` (0.55): threshold for the **raw composite** used by `ThresholdGate`. This is not a probability. Retrieval support is a TF-IDF cosine around 0.3-0.5 even for strong matches, so a 0.90 threshold here would abstain on everything.
 - `confidence_gate` (0.90): threshold for the **calibrated probability** produced by `CalibratedGate`. This can honestly mean "90% of allowed answers are correct" after calibration.
 
 ### Application Layer
 - `assemble.py`: builds an engine from the settings; the CLI and the API both use it
-- `app.py`: Flask server for HTTP queries, expert answers and verdicts
+- `app.py`: Flask server for queries, expert answers and verdicts, used by the browser extension. `candor serve` starts it, on this computer only and under its own name only, so a website can't pose as it
+- `pages/expert.html`: where the expert answers
 - `cli.py`: command-line interface for ingestion, queries, SME answers, feedback on answers, calibration and training
+
+### Browser extension (`extension/`)
+- `src/background/service-worker.js`: the only part that talks to the service. It keeps answers for 15 minutes per region, for when the service is off, and the person's own open questions until they have seen the reply
+- `src/popup/`: the window. What the service sends is shown as text, never run as code
+
+## Regions, follow-ups and refusals
+
+- **Region.** A document counts for one region or for all. A question without a region, when there are several, is sent back instead of guessed. The search filters by region before anything is scored, so another country's rule can't even be the "closest passage".
+- **Follow-up.** The question before is used only if the new one is short and points back ("it", "that", "and..."). Every new word must be in the source that answers, or the earlier question would just be answered twice.
+- **Refusal.** The reply carries `closest`, never in `citations` and never in `text`. Withdrawing a question because the closest passage was enough teaches the system nothing: only an expert's words are served as fact.
+- **Two programs at once.** The service and the command line share the index and the ledger, so both read the file again when it has changed. Two *writes* in the same instant are not protected against; that needs a database.
 
 ## Design Decisions
 

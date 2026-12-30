@@ -38,8 +38,13 @@ def _fallback_question(
     retrieved: list[RetrievedChunk],
     confidence: ConfidenceBreakdown,
 ) -> str:
-    docs = ", ".join(dict.fromkeys(r.chunk.doc_id for r in retrieved[:3])) or "no documents"
+    places = [r.chunk.section or r.chunk.doc_id for r in retrieved[:3]]
+    docs = ", ".join(dict.fromkeys(places)) or "no documents"
     measured = confidence.measured()
+    # Similarity is low on its scale even for a good match, so it is only the thing to talk about
+    # when most of the question is missing as well.
+    if measured.get("question_coverage", 0) >= 0.5 and len(measured) > 1:
+        measured.pop("retrieval_support", None)
     weakest = min(measured, key=lambda k: measured[k])
     asks = {
         "retrieval_support": (

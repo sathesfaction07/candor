@@ -35,6 +35,7 @@ def cite(ret: RetrievedChunk, span: str) -> Citation:
         doc_id=ret.chunk.doc_id,
         page=ret.chunk.page,
         quoted_span=span,
+        section=ret.chunk.section,
     )
 
 

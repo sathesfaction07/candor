@@ -9,7 +9,14 @@ class SearchUnavailableError(RuntimeError):
 
 class RetrievalBackend(ABC):
     @abstractmethod
-    def search(self, query: str, top_k: int = 5) -> list[RetrievedChunk]: ...
+    def search(self, query: str, top_k: int = 5, region: str | None = None) -> list[RetrievedChunk]:
+        """The best passages. With a region: its own, and those that count everywhere.
+
+        Without one: only those that count everywhere, never the rules of some region."""
+
+    def regions(self) -> list[str]:
+        """The regions there are documents for, as far as this backend knows."""
+        return []
 
     @abstractmethod
     def index(self, chunks: list[Chunk]) -> int:

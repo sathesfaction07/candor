@@ -11,9 +11,7 @@ class Settings(BaseSettings):
     # Off by default: without it, answers are passages copied from the documents, and nothing
     # is sent anywhere or charged for.
     ensemble: bool = False
-    ensemble_models_str: str = (
-        "us.anthropic.claude-sonnet-4-5-20250929-v1:0,us.anthropic.claude-haiku-4-5-20251001-v1:0"
-    )
+    ensemble_models_str: str = "global.anthropic.claude-sonnet-5-6,us.anthropic.claude-haiku-5-5"
     # Threshold for the CALIBRATED probability that CalibratedGate produces. 0.90 here can
     # honestly mean "roughly 90% of the answers this allows are correct" -- but only after
     # `calibrate` has been run against labelled data.
@@ -22,10 +20,13 @@ class Settings(BaseSettings):
     # a probability. Retrieval support is a raw TF-IDF cosine, which sits around 0.3-0.5 even
     # for a strong match, so reusing 0.90 here would abstain on essentially everything -- the
     # gate would look strict while actually being broken.
-    # 0.60 sits between the weakest good answer and the strongest bad one in the tuning half
-    # of evals/questions.json.
-    evidence_gate: float = 0.60
+    # 0.55 sits just above the strongest evidence for a question that the documents don't
+    # answer (0.51), in the halves of evals/*.json that were set aside for choosing it.
+    evidence_gate: float = 0.55
     top_k: int = 5
+    # Regions with rules of their own, such as "US,DE". Only needed for a Bedrock knowledge base:
+    # the other backends know them from `ingest --region`.
+    regions_str: str = ""
     ledger_path: str = "knowledge_gaps.jsonl"
     ledger_backend: str = "jsonl"
     # Answers that were given, and whether people said they were right.
@@ -37,6 +38,10 @@ class Settings(BaseSettings):
     # When set, the API accepts an expert's answer or a verdict only with this token.
     expert_token: str = ""
     log_level: str = "INFO"
+
+    @property
+    def regions(self) -> list[str]:
+        return [r.strip().upper() for r in self.regions_str.split(",") if r.strip()]
 
     @property
     def ensemble_models(self) -> list[str]:

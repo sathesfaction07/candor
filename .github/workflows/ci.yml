@@ -50,6 +50,20 @@ jobs:
       - name: Run tests
         run: pytest -v
 
+  extension:
+    # node:test is built in, so this job installs nothing.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - run: npm test
+
   test-windows:
     # The Linux job runs the full suite plus this project's own checks. This job runs the
     # test suite on Windows, where the default encoding is cp1252 and paths use backslashes:

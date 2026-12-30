@@ -52,6 +52,8 @@ class Citation(BaseModel):
     doc_id: str
     page: int | None
     quoted_span: str
+    # The headings above it, when the document has any.
+    section: str | None = None
 
 
 class Answer(BaseModel):
@@ -62,6 +64,11 @@ class Answer(BaseModel):
     model_versions: dict = Field(default_factory=dict)
     # The recorded gap, when the question was not answered.
     gap_id: str | None = None
+    # When it was not answered: the passage that came closest. Not an answer, and to be shown as
+    # what it is, so that the person who asked can see for themselves whether it helps.
+    closest: Citation | None = None
+    # The question before it was needed to make sense of this one.
+    follow_up: bool = False
 
 
 class KnowledgeGap(BaseModel):
@@ -71,7 +78,11 @@ class KnowledgeGap(BaseModel):
     confidence: ConfidenceBreakdown
     sme_question: str
     retrieved_chunk_ids: list[str]
-    status: Literal["open", "answered", "indexed"]
+    status: Literal["open", "answered", "indexed", "withdrawn"]
+    # How many people wait for it: the same open question is not put to the expert twice.
+    asked: int = 1
+    # Whose rules the question is about. The expert's answer counts for the same region only.
+    region: str | None = None
     sme_answer: str | None = None
     answered_at: datetime | None = None
     answered_by: str | None = None

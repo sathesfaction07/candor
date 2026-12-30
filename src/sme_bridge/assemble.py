@@ -36,5 +36,16 @@ def build_engine(
     )
 
 
+def pick_region(asked: str | None, known: list[str]) -> str | None:
+    """Whose rules a question is about. Never a guess: another country's rule is a wrong answer."""
+    region = (asked or "").strip().upper() or None
+    if region in known or (region is None and not known):
+        return region
+    there = f"There is: {', '.join(known)}." if known else "The documents have no regions."
+    if region is None:
+        raise ValueError(f"Say for which region you ask. {there}")
+    raise ValueError(f"There are no documents for {region}. {there}")
+
+
 def _ledger_options(settings: Settings) -> dict:
     return {"path": settings.ledger_path} if settings.ledger_backend == "jsonl" else {}

@@ -1,35 +1,42 @@
 {
- "known": {
+ "known_us": {
   "answered": true,
-  "text": "Battery compartments must be secure: screw-secured, or needing tools to open.",
-  "evidence": 0.86,
-  "agreement": 0.85,
+  "text": "A test report is valid if it names the exact product model, comes from an accredited lab, and is less than 3 years old. A certificate without the test results behind it is not enough. If the report covers a similar model only, ask the merchant for a statement from the lab that both models are identical.",
+  "evidence": 0.85,
   "gate": "Confidence meets threshold",
-  "sources": [
-   "product-safety-guidelines.txt"
-  ]
+  "passage": "A test report is valid if it names the exact product model, comes from an accredited lab, and is less than 3 years old. A certificate without the test results behind it is not enough. If the report covers a similar model only, ask the merchant for a statement from the lab that both models are identical.",
+  "source": "Case handling rules, United States > Documents - What Counts as a Valid Test Report"
+ },
+ "known_de": {
+  "answered": true,
+  "text": "A test report is valid if it names the exact product model, comes from an accredited lab, and is less than 5 years old. A declaration of conformity must come with it.",
+  "evidence": 0.85,
+  "gate": "Confidence meets threshold",
+  "passage": "A test report is valid if it names the exact product model, comes from an accredited lab, and is less than 5 years old. A declaration of conformity must come with it.",
+  "source": "Case handling rules, Germany > Documents - What Counts as a Valid Test Report"
+ },
+ "unsure": {
+  "answered": false,
+  "text": "A user asked: \"Merchant sent a Spanish document\"\n\nClosest material on file: Case handling rules, United States > Documents - Language and Translation, Case handling rules, United States > Merchant Appeal - Third Rejection Response, Case handling rules, United States > Documents - What Counts as a Valid Test Report\n\nNot answered: the evidence was too weak to rely on (composite 0.41):\n- retrieval support: 0.18\n- question coverage: 0.52\n\nThe weakest signal was question coverage, meaning the documents touch on this but never mention part of what was asked, so please answer that part, or say which document covers it.\n\nYour answer will be added to the knowledge base, so please make it self-contained.",
+  "evidence": 0.41,
+  "gate": "Another passage is about part of this: Merchant, sent",
+  "passage": "Accept documents in English. For any other language, ask for a certified translation and keep both versions in the case. Do not use an online translator to decide a case.",
+  "source": "Case handling rules, United States > Documents - Language and Translation"
  },
  "unknown": {
   "answered": false,
-  "text": "A user asked: \"Which lab do we send toy drones to?\"\n\nClosest material on file: toy-safety-addendum.txt\n\nNot answered: the evidence was too weak to rely on (composite 0.11):\n- retrieval support: 0.27\n- question coverage: 0.14\n- citation coverage: 0.00\n- ensemble agreement: 0.00\n\nThe weakest signal was citation coverage, meaning the retrieved text is related but does not directly state an answer, so please confirm the correct answer and which passage supports it.\n\nYour answer will be added to the knowledge base, so please make it self-contained.",
-  "evidence": 0.11,
-  "agreement": 0.0,
-  "gate": "Confidence below threshold (0.11 < 0.60); weakest measured component: citation_coverage (0.00)",
-  "sources": []
- },
- "recorded_gap": {
-  "question": "Which lab do we send toy drones to?",
-  "asks_the_expert": "A user asked: \"Which lab do we send toy drones to?\"\n\nClosest material on file: toy-safety-addendum.txt\n\nNot answered: the evidence was too weak to rely on (composite 0.11):\n- retrieval support: 0.27\n- question coverage: 0.14\n- citation coverage: 0.00\n- ensemble agreement: 0.00\n\nThe weakest signal was citation coverage, meaning the retrieved text is related but does not directly state an answer, so please confirm the correct answer and which passage supports it.\n\nYour answer will be added to the knowledge base, so please make it self-contained."
+  "text": "A user asked: \"Which lab do we send toy drones to?\"\n\nClosest material on file: Case handling rules, United States > Documents - What Counts as a Valid Test Report, Case handling rules, United States > Product Restriction - Age-Gated Items, Case handling rules, United States > Case Handling - Response Times\n\nNot answered: the evidence was too weak to rely on (composite 0.23):\n- retrieval support: 0.18\n- question coverage: 0.25\n\nThe weakest signal was retrieval support, meaning the documents on file do not appear to cover this case at all, so please state which document or clause governs it, or confirm that none does.\n\nYour answer will be added to the knowledge base, so please make it self-contained.",
+  "evidence": 0.23,
+  "gate": "Another passage is about part of this: lab, toy",
+  "passage": "If a document check needs longer, send the holding message HM-1 on day 2 and set a new date no more than 5 working days ahead. Cases past their date go to the team lead's queue.",
+  "source": "Case handling rules, United States > Case Handling - Response Times"
  },
  "asked_again": {
   "answered": true,
   "text": "Toy drones go to the Pune lab. Book a slot two weeks ahead.",
-  "evidence": 0.94,
-  "agreement": 0.93,
+  "evidence": 0.91,
   "gate": "Confidence meets threshold",
-  "sources": [
-   "sme_answer_3009d6fc-15ec-463c-851b-7fce7d5dffdc"
-  ]
- },
- "gaps_still_open": 0
+  "passage": "Toy drones go to the Pune lab. Book a slot two weeks ahead.",
+  "source": "sme_answer_1fae0873-b1ff-4911-a602-b0887fd207f2"
+ }
 }

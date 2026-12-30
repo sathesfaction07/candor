@@ -22,7 +22,7 @@ passage, with rare words counting most. A word found in no document counts more 
 "Insurance" is missing, so that question is refused.
 
 It carries the largest weight. Citation coverage is `None` for copied answers, following ADR 006.
-The weights and the 0.60 threshold were chosen on 16 questions and then checked on 16 others.
+The weights and the 0.60 threshold (0.55 since ADR 008) were chosen on 16 questions and then checked on 16 others.
 
 When a question asks for a figure ("how long", "what temperature"), passages containing a number
 are preferred.

@@ -30,6 +30,16 @@ class GapLedger(ABC):
     def mark_indexed(self, gap_id: str) -> None: ...
 
     @abstractmethod
+    def ask_again(self, gap_id: str) -> None:
+        """Someone else has the same question."""
+
+    @abstractmethod
+    def withdraw(self, gap_id: str) -> bool:
+        """Someone who asked has found the answer. The question stays open while others wait.
+
+        False if there is no such open question."""
+
+    @abstractmethod
     def statistics(self) -> dict: ...
 
 
@@ -63,6 +73,20 @@ class InMemoryLedger(GapLedger):
             gap.indexed_at = datetime.now()
             gap.status = "indexed"
 
+    def ask_again(self, gap_id: str) -> None:
+        gap = self.gaps.get(gap_id)
+        if gap:
+            gap.asked += 1
+
+    def withdraw(self, gap_id: str) -> bool:
+        gap = self.gaps.get(gap_id)
+        if not gap or gap.status != "open":
+            return False
+        gap.asked -= 1
+        if gap.asked < 1:
+            gap.status = "withdrawn"
+        return True
+
     def statistics(self) -> dict:
         all_gaps = list(self.gaps.values())
         open_count = sum(1 for g in all_gaps if g.status == "open")
@@ -86,18 +110,22 @@ class JSONLLedger(GapLedger):
         self.path = Path(path)
         self.lock = threading.Lock()
         self._cache: dict[str, KnowledgeGap] = {}
+        self._read_to = 0
         self._load()
 
     def _load(self) -> None:
+        """Reads what was added since the last look, by this program or by another one."""
         if not self.path.exists():
             return
-        with self.path.open("r", encoding="utf-8") as f:
+        with self.path.open("rb") as f:
+            f.seek(self._read_to)
             for line in f:
-                line = line.strip()
-                if not line:
-                    continue
-                gap = KnowledgeGap(**json.loads(line))
-                self._cache[gap.gap_id] = gap
+                if not line.endswith(b"\n"):
+                    break  # another program is still writing it
+                self._read_to += len(line)
+                if line.strip():
+                    gap = KnowledgeGap(**json.loads(line))
+                    self._cache[gap.gap_id] = gap
 
     def _append(self, gap: KnowledgeGap) -> None:
         with self.lock:
@@ -110,16 +138,20 @@ class JSONLLedger(GapLedger):
         self._append(gap)
 
     def get(self, gap_id: str) -> KnowledgeGap | None:
+        with self.lock:
+            self._load()
         return self._cache.get(gap_id)
 
     def list_open(self) -> list[KnowledgeGap]:
+        with self.lock:
+            self._load()
         return [g for g in self._cache.values() if g.status == "open"]
 
     def list_all(self) -> list[KnowledgeGap]:
         return list(self._cache.values())
 
     def mark_answered(self, gap_id: str, answer: str, by: str) -> None:
-        gap = self._cache.get(gap_id)
+        gap = self.get(gap_id)
         if gap:
             gap.sme_answer = answer
             gap.answered_at = datetime.now()
@@ -128,11 +160,27 @@ class JSONLLedger(GapLedger):
             self._append(gap)
 
     def mark_indexed(self, gap_id: str) -> None:
-        gap = self._cache.get(gap_id)
+        gap = self.get(gap_id)
         if gap:
             gap.indexed_at = datetime.now()
             gap.status = "indexed"
             self._append(gap)
+
+    def ask_again(self, gap_id: str) -> None:
+        gap = self.get(gap_id)
+        if gap:
+            gap.asked += 1
+            self._append(gap)
+
+    def withdraw(self, gap_id: str) -> bool:
+        gap = self.get(gap_id)
+        if not gap or gap.status != "open":
+            return False
+        gap.asked -= 1
+        if gap.asked < 1:
+            gap.status = "withdrawn"
+        self._append(gap)
+        return True
 
     def statistics(self) -> dict:
         all_gaps = list(self._cache.values())

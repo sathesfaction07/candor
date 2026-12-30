@@ -14,7 +14,7 @@ Setting a threshold of 0.90 on this raw composite would abstain on essentially e
 
 Two thresholds with distinct meanings:
 
-1. **`evidence_gate`** (default 0.60, chosen on the tuning half of `evals/questions.json`): threshold for the raw composite, used by `ThresholdGate`. This is not a probability. It means "this much evidence was gathered." The default is set to allow answers when retrieval and citations are reasonable, even if not overwhelming.
+1. **`evidence_gate`** (default 0.55, chosen on the tuning halves of `evals/`): threshold for the raw composite, used by `ThresholdGate`. This is not a probability. It means "this much evidence was gathered." The default is set to allow answers when retrieval and citations are reasonable, even if not overwhelming.
 
 2. **`confidence_gate`** (default 0.90): threshold for the calibrated probability, used by `CalibratedGate`. This can honestly claim "roughly 90% of the answers I allow are correct" after calibration.
 
@@ -36,6 +36,6 @@ The system ships with `ThresholdGate` active. `CalibratedGate` becomes available
 
 ## What Would Make Us Revisit This
 
-- The uncalibrated evidence composite proves systematically miscalibrated in one direction (example: the 0.60 threshold allows answers that are wrong 80% of the time, meaning the heuristic scale is inverted or compressed).
+- The uncalibrated evidence composite proves systematically miscalibrated in one direction (example: the 0.55 threshold allows answers that are wrong 80% of the time, meaning the heuristic scale is inverted or compressed).
 - A simpler calibration method becomes available that does not require logistic regression (example: isotonic regression, Platt scaling, or histogram binning with fewer data requirements).
 - Calibration becomes feasible without labelled positives (example: a semi-supervised method that learns from gap records plus unlabelled queries assumed to be mostly correct).

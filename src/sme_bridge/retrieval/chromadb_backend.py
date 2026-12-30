@@ -18,17 +18,23 @@ class ChromaDBBackend(RetrievalBackend):
         self.client = chromadb.PersistentClient(path=persist_dir)
         # Cosine, so that 1 - distance is a similarity. Chroma's default is squared L2.
         self.collection = self.client.get_or_create_collection(
-            name="sme_bridge_chunks_cosine",
+            name="sme_bridge_chunks_by_region",
             embedding_function=self.embedding_fn,
             metadata={"hnsw:space": "cosine"},
         )
 
-    def search(self, query: str, top_k: int = 5) -> list[RetrievedChunk]:
+    def regions(self) -> list[str]:
+        stored = self.collection.get(include=["metadatas"])["metadatas"] or []
+        return sorted({m["region"] for m in stored if m.get("region")})
+
+    def search(self, query: str, top_k: int = 5, region: str | None = None) -> list[RetrievedChunk]:
         if self.collection.count() == 0:
             return []
 
         results = self.collection.query(
-            query_texts=[query], n_results=min(top_k, self.collection.count())
+            query_texts=[query],
+            n_results=min(top_k, self.collection.count()),
+            where={"region": {"$in": ["", region or ""]}},
         )
         # Built from what Chroma stored, not from memory, so it works after a restart.
         retrieved = []
@@ -44,7 +50,8 @@ class ChromaDBBackend(RetrievalBackend):
                 doc_id=meta["doc_id"],
                 text=text,
                 page=meta.get("page") or None,
-                metadata={"source": meta["source"]} if meta.get("source") else {},
+                section=meta.get("section") or None,
+                metadata={k: meta[k] for k in ("source", "region", "head") if meta.get(k)},
             )
             retrieved.append(RetrievedChunk(chunk=chunk, score=max(0.0, 1.0 - distance)))
 
@@ -54,12 +61,20 @@ class ChromaDBBackend(RetrievalBackend):
         if not chunks:
             return 0
 
-        self.collection.delete(where={"doc_id": {"$in": sorted({c.doc_id for c in chunks})}})
+        for doc_id, region in {(c.doc_id, c.metadata.get("region") or "") for c in chunks}:
+            self.collection.delete(where={"$and": [{"doc_id": doc_id}, {"region": region}]})
         self.collection.upsert(
             ids=[c.chunk_id for c in chunks],
             documents=[c.text for c in chunks],
             metadatas=[
-                {"doc_id": c.doc_id, "page": c.page or 0, "source": c.metadata.get("source", "")}
+                {
+                    "doc_id": c.doc_id,
+                    "page": c.page or 0,
+                    "source": c.metadata.get("source", ""),
+                    "region": c.metadata.get("region") or "",
+                    "head": c.metadata.get("head", ""),
+                    "section": c.section or "",
+                }
                 for c in chunks
             ],
         )

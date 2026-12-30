@@ -1,0 +1,9 @@
+{
+  "name": "candor-extension",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Candor's browser window. The tests use node:test, so there is nothing to install.",
+  "scripts": {
+    "test": "node --test tests/extension.test.js"
+  }
+}

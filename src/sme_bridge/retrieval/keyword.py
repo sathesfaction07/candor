@@ -26,23 +26,37 @@ class KeywordBackend(RetrievalBackend):
         self.vectorizer = TfidfVectorizer(analyzer=word_list)
         self.vectors = None
         self._seen_in: Counter[str] = Counter()
-        if self.path and self.path.exists():
-            saved = json.loads(self.path.read_text(encoding="utf-8"))
-            self.chunks = [Chunk(**c) for c in saved]
+        self._read_at = 0
+        self._refresh()
+
+    def _refresh(self) -> None:
+        """Reads the file again if another program, such as `candor answer`, has changed it."""
+        if not self.path or not self.path.exists():
+            return
+        changed = self.path.stat().st_mtime_ns
+        if changed != self._read_at:
+            self.chunks = [Chunk(**c) for c in json.loads(self.path.read_text(encoding="utf-8"))]
+            self._read_at = changed
             self._rebuild()
 
-    def search(self, query: str, top_k: int = 5) -> list[RetrievedChunk]:
+    def regions(self) -> list[str]:
+        self._refresh()
+        return sorted({c.metadata["region"] for c in self.chunks if c.metadata.get("region")})
+
+    def search(self, query: str, top_k: int = 5, region: str | None = None) -> list[RetrievedChunk]:
+        self._refresh()
         if not self.chunks or self.vectors is None:
             return []
 
         query_vec = self.vectorizer.transform([query])
         similarities = cosine_similarity(query_vec, self.vectors).flatten()
 
-        top_indices = np.argsort(similarities)[::-1][:top_k]
         results = []
-        for idx in top_indices:
+        for idx in np.argsort(similarities)[::-1]:
             score = float(similarities[idx])
-            if score > 0:
+            if score <= 0 or len(results) == top_k:
+                break
+            if self.chunks[idx].metadata.get("region") in (None, region):
                 results.append(RetrievedChunk(chunk=self.chunks[idx], score=score))
 
         return results
@@ -51,8 +65,11 @@ class KeywordBackend(RetrievalBackend):
         if not chunks:
             return 0
 
-        replaced = {c.doc_id for c in chunks}
-        self.chunks = [c for c in self.chunks if c.doc_id not in replaced] + list(chunks)
+        self._refresh()
+        # Two regions may each have a "rules.txt".
+        replaced = {(c.doc_id, c.metadata.get("region")) for c in chunks}
+        kept = [c for c in self.chunks if (c.doc_id, c.metadata.get("region")) not in replaced]
+        self.chunks = kept + list(chunks)
         self._rebuild()
         self._save()
         logger.info(f"Indexed {len(chunks)} chunks")
@@ -80,3 +97,4 @@ class KeywordBackend(RetrievalBackend):
             json.dumps([c.model_dump(mode="json") for c in self.chunks]), encoding="utf-8"
         )
         os.replace(fresh, self.path)
+        self._read_at = self.path.stat().st_mtime_ns
